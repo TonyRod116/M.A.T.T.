@@ -332,6 +332,11 @@ import SwiftUI
 }
 
 struct Home: View {
+    private enum Sheet: String, Identifiable {
+        case settings, quotas, conversations
+        var id: String { rawValue }
+    }
+
     @StateObject private var model = AppModel()
     @StateObject private var voice = Voice()
     @AppStorage("announce") private var announce = false
@@ -343,10 +348,8 @@ struct Home: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var composing: Bool
-    @State private var settings = false
-    @State private var showQuotas = false
+    @State private var sheet: Sheet?
     @State private var announceAfter: String?
-    @State private var showConversations = false
     @State private var correcting = false
     @State private var routeRecording = false
     @AppStorage("conversationPins") private var conversationPins = ""
@@ -371,7 +374,7 @@ struct Home: View {
                 if model.connection == nil {
                     Spacer()
                     voiceControl
-                    Button("Connect computer") { settings = true }.buttonStyle(.borderedProminent)
+                    Button("Connect computer") { sheet = .settings }.buttonStyle(.borderedProminent)
                     Spacer()
                 } else {
                     if model.active == nil, model.choice == nil, !composing { Spacer(minLength: 8) }
@@ -406,30 +409,37 @@ struct Home: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { openConversations() } label: {
                         Label("Conversations", systemImage: "list.bullet.bubble")
+                            .labelStyle(.iconOnly)
                     }
+                    .accessibilityLabel("Conversations")
                     .disabled(model.connection == nil)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button { showQuotas = true } label: { Label("Usage", systemImage: "gauge.with.dots.needle.67percent") }
+                        Button { sheet = .quotas } label: { Label("Usage", systemImage: "gauge.with.dots.needle.67percent") }
                             .disabled(model.connection == nil)
-                        Button { settings = true } label: { Label("Settings", systemImage: "gearshape") }
+                        Button { sheet = .settings } label: { Label("Settings", systemImage: "gearshape") }
                     } label: {
                         Label("Options", systemImage: "ellipsis.circle")
                     }
                 }
             }
             .tint(accent)
-            .sheet(isPresented: $settings) {
-                Settings(model: model, announce: $announce, jarvisVoice: $jarvisVoice, robertoVoice: $robertoVoice,
-                         tradingVoice: $tradingVoice, ratoVoice: $ratoVoice, language: $language)
+            .sheet(item: $sheet, onDismiss: { correcting = false }) { screen in
+                switch screen {
+                case .settings:
+                    Settings(model: model, announce: $announce, jarvisVoice: $jarvisVoice, robertoVoice: $robertoVoice,
+                             tradingVoice: $tradingVoice, ratoVoice: $ratoVoice, language: $language)
+                case .quotas: Quotas(model: model)
+                case .conversations: inbox
+                }
             }
-            .sheet(isPresented: $showQuotas) { Quotas(model: model) }
-            .sheet(isPresented: $showConversations, onDismiss: { correcting = false }) { inbox }
             .task(id: model.connection?.url) {
                 if let captureScene = model.captureScene {
-                    showQuotas = captureScene == "quotas"
-                    showConversations = captureScene == "conversations"
+                    if let screen = Sheet(rawValue: captureScene) {
+                        try? await Task.sleep(for: .milliseconds(600))
+                        if !Task.isCancelled { sheet = screen }
+                    }
                     return
                 }
                 while !Task.isCancelled, model.connection != nil {
@@ -508,13 +518,13 @@ struct Home: View {
         voice.stop()
         voice.mute()
         model.changeDestination()
-        showConversations = true
+        sheet = .conversations
     }
 
     private var inbox: some View {
         ConversationInbox(rows: model.conversations, pins: $conversationPins,
                           personalColor: projectColor) { row in
-            showConversations = false
+            sheet = nil
             if correcting { model.offer(row) }
             else {
                 model.select(row)
@@ -581,7 +591,7 @@ struct Home: View {
     }
 
     private func speakClarification() {
-        guard scenePhase == .active, let plan = model.choice, !showConversations else { return }
+        guard scenePhase == .active, let plan = model.choice, sheet != .conversations else { return }
         let prompt = plan.prompt ?? "Which conversation do you want to resume?"
         voice.speak(prompt, as: model.persona, voiceID: voiceID(for: model.persona), language: language) {
             if model.choice != nil { startVoice() }
@@ -969,14 +979,14 @@ struct Quotas: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("\(window.title) · \(Int(window.remaining.rounded()))% remaining").bold()
                                 ProgressView(value: window.remaining, total: 100)
-                                Text("Resets \(Date(timeIntervalSince1970: window.resetsAt).formatted(date: .abbreviated, time: .shortened))")
+                                Text("Resets \(displayDate(Date(timeIntervalSince1970: window.resetsAt)))")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         if let time = provider.observedAt {
                             let date = Date(timeIntervalSince1970: time)
                             let label = Date().timeIntervalSince(date) > 480 ? "Last reading" : "Current reading"
-                            Text("\(label) · \(date.formatted(date: .abbreviated, time: .shortened))")
+                            Text("\(label) · \(displayDate(date))")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -987,5 +997,10 @@ struct Quotas: View {
             .navigationTitle("AI usage")
             .toolbar { Button("Done") { dismiss() } }
         }
+    }
+
+    private func displayDate(_ date: Date) -> String {
+        date.formatted(.dateTime.year().month(.abbreviated).day().hour().minute()
+            .locale(Locale(identifier: "en_US")))
     }
 }

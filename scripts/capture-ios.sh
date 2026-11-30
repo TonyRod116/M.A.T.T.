@@ -38,6 +38,9 @@ bundle_id=com.tonirod.jarvispersonal
 xcrun simctl install "$device" "$app"
 for scene in jarvis conversations clarification roberto trading rato quotas onboarding; do
   xcrun simctl launch --terminate-running-process "$device" "$bundle_id" "--jarvis-capture=$scene"
-  sleep 2
+  case "$scene" in
+    conversations|quotas) sleep 4 ;;
+    *) sleep 2 ;;
+  esac
   xcrun simctl io "$device" screenshot "$output/screenshots/$scene.png"
 done
