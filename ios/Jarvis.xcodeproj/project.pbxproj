@@ -1,0 +1,97 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		BB3100000000000000000001 = {isa = PBXBuildFile; fileRef = BB3100000000000000000011; };
+		BB3100000000000000000002 = {isa = PBXBuildFile; fileRef = BB3100000000000000000012; };
+		BB3100000000000000000003 = {isa = PBXBuildFile; fileRef = BB3100000000000000000013; };
+		BB3100000000000000000004 = {isa = PBXBuildFile; fileRef = BB3100000000000000000014; };
+		BB3100000000000000000005 = {isa = PBXBuildFile; fileRef = BB3100000000000000000015; };
+		BB3100000000000000000006 = {isa = PBXBuildFile; fileRef = BB3100000000000000000018; };
+		BB3100000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JarvisApp.swift; sourceTree = "<group>"; };
+		BB3100000000000000000012 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		BB3100000000000000000013 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Client.swift; sourceTree = "<group>"; };
+		BB3100000000000000000014 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Voice.swift; sourceTree = "<group>"; };
+		BB3100000000000000000015 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BB3100000000000000000016 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Jarvis.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB3100000000000000000018 = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		BB3100000000000000000020 = {
+			isa = PBXGroup;
+			children = (BB3100000000000000000021, BB3100000000000000000022, BB3100000000000000000017,);
+			sourceTree = "<group>";
+		};
+		BB3100000000000000000021 = {
+			isa = PBXGroup;
+			children = (BB3100000000000000000011, BB3100000000000000000012, BB3100000000000000000013, BB3100000000000000000014, BB3100000000000000000015, BB3100000000000000000018,);
+			path = Jarvis;
+			sourceTree = "<group>";
+		};
+		BB3100000000000000000022 = {
+			isa = PBXGroup;
+			children = (BB3100000000000000000016,);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		BB3100000000000000000030 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (BB3100000000000000000001, BB3100000000000000000002, BB3100000000000000000003, BB3100000000000000000004,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BB3100000000000000000031 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		BB3100000000000000000032 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (BB3100000000000000000005, BB3100000000000000000006,); runOnlyForDeploymentPostprocessing = 0; };
+		BB3100000000000000000040 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BB3100000000000000000061;
+			buildPhases = (BB3100000000000000000030, BB3100000000000000000031, BB3100000000000000000032,);
+			buildRules = ();
+			dependencies = ();
+			name = Jarvis;
+			productName = Jarvis;
+			productReference = BB3100000000000000000016;
+			productType = "com.apple.product-type.application";
+		};
+		BB3100000000000000000041 = {
+			isa = PBXProject;
+			attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 2700; LastUpgradeCheck = 2700; };
+			buildConfigurationList = BB3100000000000000000060;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = es;
+			hasScannedForEncodings = 0;
+			knownRegions = (es, Base,);
+			mainGroup = BB3100000000000000000020;
+			productRefGroup = BB3100000000000000000022;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (BB3100000000000000000040,);
+		};
+		BB3100000000000000000050 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; };
+			name = Debug;
+		};
+		BB3100000000000000000051 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos; SWIFT_COMPILATION_MODE = wholemodule; };
+			name = Release;
+		};
+		BB3100000000000000000052 = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = BB3100000000000000000017;
+			buildSettings = {};
+			name = Debug;
+		};
+		BB3100000000000000000053 = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = BB3100000000000000000017;
+			buildSettings = {};
+			name = Release;
+		};
+		BB3100000000000000000017 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Jarvis.xcconfig; sourceTree = SOURCE_ROOT; };
+		BB3100000000000000000060 = {isa = XCConfigurationList; buildConfigurations = (BB3100000000000000000050, BB3100000000000000000051,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		BB3100000000000000000061 = {isa = XCConfigurationList; buildConfigurations = (BB3100000000000000000052, BB3100000000000000000053,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+	};
+	rootObject = BB3100000000000000000041;
+}

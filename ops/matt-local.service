@@ -1,0 +1,14 @@
+[Unit]
+Description=M.A.T.T. en WSL
+
+[Service]
+Type=exec
+WorkingDirectory=%h/code/Cool_Projects/Matt
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -B -m gateway.server
+UMask=0077
+Restart=on-failure
+RestartSec=4s
+
+[Install]
+WantedBy=default.target

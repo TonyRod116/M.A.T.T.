@@ -1,0 +1,35 @@
+workflows:
+  jarvis-ios-unsigned:
+    name: M.A.T.T. para iPhone (compilación sin firma)
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment:
+      xcode: '27.1'
+    scripts:
+      - name: Pruebas del servicio
+        script: python3 -B -m unittest discover -s tests -v
+      - name: Probar aliases de voz y conexión privada
+        script: |
+          set -euo pipefail
+          swiftc ios/Jarvis/Models.swift tests/voice_routes.swift -o "$TMPDIR/jarvis-voice-tests"
+          "$TMPDIR/jarvis-voice-tests"
+      - name: Compilar SwiftUI para iPhone
+        script: |
+          set -euo pipefail
+          xcodebuild -project ios/Jarvis.xcodeproj -scheme Jarvis \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$CM_BUILD_DIR/build/ios" CODE_SIGNING_ALLOWED=NO build
+          ditto -c -k --keepParent build/ios/Build/Products/Release-iphoneos/Jarvis.app build/ios/Jarvis-unsigned.zip
+    artifacts:
+      - build/ios/Jarvis-unsigned.zip
+  jarvis-ios-screenshots:
+    name: Capturas nativas de M.A.T.T.
+    instance_type: mac_mini_m2
+    max_build_duration: 15
+    environment:
+      xcode: '27.1'
+    scripts:
+      - name: Compilar y capturar el simulador
+        script: bash scripts/capture-ios.sh
+    artifacts:
+      - build/preview/screenshots/*.png

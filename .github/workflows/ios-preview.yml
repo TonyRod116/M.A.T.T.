@@ -1,0 +1,28 @@
+name: Capturas nativas de M.A.T.T.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Probar dictado y conexión privada
+        run: |
+          swiftc ios/Jarvis/Models.swift tests/voice_routes.swift -o "$RUNNER_TEMP/matt-voice-tests"
+          "$RUNNER_TEMP/matt-voice-tests"
+      - name: Compilar y capturar el simulador
+        run: bash scripts/capture-ios.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-ios-screenshots
+          path: build/preview/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,6 @@
+# Keep SQLite local. Export the task snapshot explicitly with bd sync --flush-only.
+issue-prefix: matt
+no-daemon: true
+auto-start-daemon: false
+no-auto-import: true
+no-auto-flush: true

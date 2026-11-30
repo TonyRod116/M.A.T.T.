@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.sqlite*
+*.xcuserstate
+xcuserdata/
+DerivedData/
+build/
+.DS_Store
+.env*
+*.p8
+*.p12
+*.mobileprovision
+*.ipa
+device-token
+config.local.json
