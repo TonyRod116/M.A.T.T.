@@ -30,15 +30,12 @@ xcrun simctl boot "$device" || true
 xcodebuild -version
 xcodebuild -project ios/Jarvis.xcodeproj -scheme Jarvis -configuration Debug \
   -destination "id=$device" -derivedDataPath "$output/DerivedData" \
-  CODE_SIGNING_ALLOWED=NO SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG build
+  CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG build
 xcrun simctl bootstatus "$device" -b
 
 app="$output/DerivedData/Build/Products/Debug-iphonesimulator/Jarvis.app"
 bundle_id=com.tonirod.jarvispersonal
 xcrun simctl install "$device" "$app"
-xcrun simctl status_bar "$device" override --time "09:41" --dataNetwork wifi \
-  --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 \
-  --batteryState unplugged --batteryLevel 100
 for scene in jarvis conversations clarification roberto trading rato quotas onboarding; do
   xcrun simctl launch --terminate-running-process "$device" "$bundle_id" "--jarvis-capture=$scene"
   sleep 2
