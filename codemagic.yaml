@@ -33,3 +33,27 @@ workflows:
         script: bash scripts/capture-ios.sh
     artifacts:
       - build/preview/screenshots/*.png
+  jarvis-ios-testflight:
+    name: M.A.T.T. internal TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    integrations:
+      app_store_connect: matt-testflight
+    environment:
+      xcode: '27.1'
+      groups:
+        - matt_testflight
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.tonirod.jarvispersonal
+    scripts:
+      - name: Build and verify the internal TestFlight IPA
+        script: bash scripts/build-testflight.sh
+    artifacts:
+      - build/testflight/ipa/*.ipa
+      - build/testflight/ipa.sha256
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false
