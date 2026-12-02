@@ -1,40 +1,44 @@
 # M.A.T.T.
 
-**Much Above Typical Tech**
-
+**Much Above Typical Tech**  
 *Modular Artificial Thinking & Tasking, according to engineering. Marketing was allowed one revision.*
 
-Put a microphone in front of your coding agents. Say “Resume the Apple login in BuildApp,” and M.A.T.T. sends the request to that conversation. If there are two plausible threads, it asks which one. An unsettling amount of engineering went into making that sound like basic manners.
+**M.A.T.T. is an iPhone remote for the coding agents already running on your computer.** Tap the mic and say “Resume the Apple login in BuildApp.” M.A.T.T. looks for the original conversation, lets you check the destination, and picks up there. If two threads fit, it asks. We call this a feature. Everyone else calls it manners.
 
-## What it does
+## What you can do
 
-- A native SwiftUI iPhone app with on-device dictation, a text composer, and a searchable conversation list. The interface is in English. English and Spanish dictation are available in Settings.
-- A private Python gateway that discovers supported local conversations, resumes Codex and Claude CLI by their original IDs, and keeps project histories separate.
-- An optional Turbo phrase for one turn, subject to a verified included allowance. Antigravity sessions can appear in the catalog. Sending to them is still in development.
-- Local receipts for interrupted requests. If delivery is uncertain, M.A.T.T. checks the existing request before creating another one. Even the computer has learned to check whether it actually pressed Send.
+| | |
+| --- | --- |
+| **Talk or type** | Dictate in English or Spanish, edit your request, or write it from scratch. |
+| **Find the right thread** | Search and pin conversations by project and provider. Continue a Codex or Claude Code CLI session using its original ID, so the agent keeps the context you already gave it. |
+| **Stay on top of work** | See request status and provider usage when verified readings are available. Follow the five-hour and weekly windows and read or listen to replies. |
+| **Recover from a disconnect** | M.A.T.T. records requests on the computer and checks the original receipt when delivery is uncertain. That helps prevent a retry from firing off the same task twice. |
 
-## Run the checks
+Antigravity sessions can appear in the conversation list. Sending to them is still in development. Codex tasks run in a read-only workspace in the pilot. Claude Code runs with tools disabled and requires verified subscription access.
 
-```sh
-python3 -B -m unittest discover -s tests -v
-```
+## Try it
 
-For the iPhone preview, open `ios/Jarvis.xcodeproj` in Xcode with an installed iPhone simulator, or run:
+**From this repository.** Open [`ios/Jarvis.xcodeproj`](ios/Jarvis.xcodeproj/project.pbxproj) in Xcode on a Mac with an iPhone simulator. The project targets iOS 17 and later. The included capture script runs preview scenes with fictional conversations. You can inspect the interface without connecting an AI account.
 
-```sh
+```bash
 bash scripts/capture-ios.sh
 ```
 
-The preview uses fictional conversations. For real sessions, pair the phone with the gateway over private HTTPS on Tailscale. The gateway currently expects locally installed, authenticated coding clients, a local quota monitor, a model-routing script, and the configured project paths. See the [setup guide](docs/SETUP.md) before wiring up your own workspace.
+**On an iPhone.** The newer pilot is distributed by invitation through TestFlight. To work with real conversations, pair the app with your own computer running the Python gateway. The current setup targets WSL on Windows and expects an authenticated provider CLI, the model selector, and the usage monitor. Setup still requires some configuration. [Local setup guide](docs/SETUP.md)
 
-## Where things live
+The TestFlight pilot is ahead of this public preview. It adds QR pairing, optional PC dictation with Whisper, completion notifications, and a broader local conversation catalog. The next voice update adds commands like **“Hola Dalio, quiero empezar una nueva conversación con Claude Opus 5.5 High.”** That opens a Trading thread with the requested settings. The provider starts work when you send the first task.
 
-| Component | Path |
-| --- | --- |
-| Native phone app | [ios/Jarvis](ios/Jarvis/) |
-| Python gateway and conversation routing | [gateway](gateway/) |
-| Simulator and release workflows | [Workflows](.github/workflows/) · [Codemagic](codemagic.yaml) |
-| Development tasks and project memory | [Beads](.beads/README.md) · [Memory](.memory/README.md) |
-| Agent instructions | [AGENTS.md](AGENTS.md) |
+## Where the data goes
 
-One microphone. Several opinions. No committee meeting required.
+The iPhone talks to the paired computer over private HTTPS on Tailscale. The gateway searches your available sessions and stores request history locally. In the pilot’s **Automatic on PC** mode, Whisper transcribes on the computer and detects English or Spanish. Python rules handle clear commands. The pilot can use MiniLM on the PC’s CPU to rank similar threads. Neither local transcription nor routing uses provider quota. When you send a task, the selected coding agent processes the request under its own permissions and data policies.
+
+A TestFlight invitation gives someone the app. Each tester should pair their own computer or use an isolated demo workspace.
+
+## Explore the code
+
+- [iPhone app](ios/Jarvis/) · SwiftUI, conversation UI, and voice
+- [Python gateway](gateway/) · Conversation discovery, routing, and request tracking
+- [Design notes](DESIGN.md) · Interface decisions and references
+- [Beads](.beads/README.md) · [Project memory](.memory/README.md) · [Agent instructions](AGENTS.md)
+
+Run gateway checks with `python3 -B -m unittest discover -s tests -v`.
