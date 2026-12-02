@@ -5,14 +5,25 @@
 
 **M.A.T.T. is an iPhone remote for the coding agents already running on your computer.** Tap the mic and say “Resume the Apple login in BuildApp.” M.A.T.T. looks for the original conversation, lets you check the destination, and picks up there. If two threads fit, it asks. We call this a feature. Everyone else calls it manners.
 
+## Meet M.A.T.T.
+
+From left to right: **Talk**, **Find a thread**, **Read a reply**, and **Check usage**.
+
+<p align="center">
+  <a href="docs/screenshots/voice.png"><img src="docs/screenshots/voice.png" width="154" alt="M.A.T.T. listening, with the audio ring around the microphone"></a>
+  <a href="docs/screenshots/conversations.png"><img src="docs/screenshots/conversations.png" width="154" alt="Conversation list with project and provider filters"></a>
+  <a href="docs/screenshots/thread.png"><img src="docs/screenshots/thread.png" width="154" alt="A Trading thread with a completed reply and its model and effort"></a>
+  <a href="docs/screenshots/usage.png"><img src="docs/screenshots/usage.png" width="154" alt="Five-hour and weekly usage for Codex, Claude, and Gemini"></a>
+</p>
+
+<i>iPhone simulator captures from the TestFlight pilot, with fictional conversations and usage. Click any screen to enlarge it.</i>
+
 ## What you can do
 
-| | |
-| --- | --- |
-| **Talk or type** | Dictate in English or Spanish, edit your request, or write it from scratch. |
-| **Find the right thread** | Search and pin conversations by project and provider. Continue a Codex or Claude Code CLI session using its original ID, so the agent keeps the context you already gave it. |
-| **Stay on top of work** | See request status and provider usage when verified readings are available. Follow the five-hour and weekly windows and read or listen to replies. |
-| **Recover from a disconnect** | M.A.T.T. records requests on the computer and checks the original receipt when delivery is uncertain. That helps prevent a retry from firing off the same task twice. |
+- **Talk or type.** Dictate in English or Spanish, edit your request, or write it from scratch.
+- **Find the right thread.** Search and pin conversations by project and provider. Continue a Codex or Claude Code CLI session using its original ID, so the agent keeps the context you already gave it.
+- **Check progress and usage.** See request status, listen to replies, and check the five-hour and weekly windows when verified readings are available.
+- **Recover from a disconnect.** M.A.T.T. checks the original receipt when delivery is uncertain. That helps prevent a retry from firing off the same task twice.
 
 Antigravity sessions can appear in the conversation list. Sending to them is still in development. Codex tasks run in a read-only workspace in the pilot. Claude Code runs with tools disabled and requires verified subscription access.
 
