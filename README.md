@@ -1,13 +1,15 @@
 # M.A.T.T.
 
-**Much Above Typical Tech**  
-*Modular Artificial Thinking & Tasking, according to engineering. Marketing was allowed one revision.*
+**Much Above Typical Tech** · Modular Artificial Thinking & Tasking
 
-**M.A.T.T. is an iPhone remote for the coding agents already running on your computer.** Tap the mic and say “Resume the Apple login in BuildApp.” M.A.T.T. looks for the original conversation, lets you check the destination, and picks up there. If two threads fit, it asks. We call this a feature. Everyone else calls it manners.
+M.A.T.T. is a native iPhone app for working with coding agents on your computer. A voice request can reopen an existing conversation, start a new one in the right repository, or report what is still running. The app preserves the original session so you can switch devices and pick up the work in context.
 
-## Meet M.A.T.T.
+> “Resume the Apple login in BuildApp.”  
+> M.A.T.T. finds the existing thread and asks you to choose if more than one matches.
 
-From left to right: **Talk**, **Find a thread**, **Read a reply**, and **Check usage**.
+## The app in action
+
+**Talk** · **Find a thread** · **Read a reply** · **Check usage**
 
 <p align="center">
   <a href="docs/screenshots/voice.png"><img src="docs/screenshots/voice.png" width="154" alt="M.A.T.T. listening, with the audio ring around the microphone"></a>
@@ -16,40 +18,40 @@ From left to right: **Talk**, **Find a thread**, **Read a reply**, and **Check u
   <a href="docs/screenshots/usage.png"><img src="docs/screenshots/usage.png" width="154" alt="Five-hour and weekly usage for Codex, Claude, and Gemini"></a>
 </p>
 
-<i>iPhone simulator captures from the TestFlight pilot, with fictional conversations and usage. Click any screen to enlarge it.</i>
+*iPhone simulator captures of the TestFlight pilot with fictional conversations and usage. Select a screen to enlarge it.*
 
-## What you can do
+## What it does
 
-- **Talk or type.** Dictate in English or Spanish, edit your request, or write it from scratch.
-- **Find the right thread.** Search and pin conversations by project and provider. Continue a Codex or Claude Code CLI session using its original ID, so the agent keeps the context you already gave it.
-- **Check progress and usage.** See request status, listen to replies, and check the five-hour and weekly windows when verified readings are available.
-- **Recover from a disconnect.** M.A.T.T. checks the original receipt when delivery is uncertain. That helps prevent a retry from firing off the same task twice.
+- **Voice and text.** Dictate, edit, or type a request. The iPhone can transcribe on-device. In the pilot, **Automatic on PC** uses Whisper to detect Spanish or English on the paired computer. The audio ring responds to the microphone, and dictation can finish when you pause.
+- **Conversation continuity.** Search and pin threads, browse by repository and provider, and resume supported Codex and Claude Code sessions by their original IDs. The pilot lets you open a thread by voice or send a follow-up to it. An explicit request to start a new conversation can open an empty thread without spending a model turn.
+- **Model and effort controls.** In the pilot, say “Hola Dalio, quiero empezar una nueva conversación con Claude Opus 5.5 High” to choose a project, provider, model, and effort in one request. You can also change the model or effort for future turns within an open thread. A change of provider uses a new conversation. The thread also supports commands such as `/rename` and `/model`.
+- **Profiles and replies.** Jarvis, Roberto, Dalio, and Solete represent different workspaces. Each profile has its own voice. Listen to a reply on demand or enable automatic reading in the open conversation. The pilot can send a completion notification that opens the corresponding thread.
+- **Usage and recovery.** See the five-hour and weekly windows when readings are available. An optional Turbo phrase applies to one compatible turn. If the connection drops during submission, the app looks up the original request before retrying.
 
-Antigravity sessions can appear in the conversation list. Sending to them is still in development. Codex tasks run in a read-only workspace in the pilot. Claude Code runs with tools disabled and requires verified subscription access.
+| Provider | Pilot support |
+| --- | --- |
+| Codex | Start or resume supported sessions in a read-only workspace. |
+| Claude Code CLI | Start or resume supported sessions with tools disabled and verified subscription access. |
+| Gemini / Antigravity | Discover existing conversations. Sending requests is still in development. |
 
-## Try it
+## Choose a more natural voice
 
-**From this repository.** Open [`ios/Jarvis.xcodeproj`](ios/Jarvis.xcodeproj/project.pbxproj) in Xcode on a Mac with an iPhone simulator. The project targets iOS 17 and later. The included capture script runs preview scenes with fictional conversations. You can inspect the interface without connecting an AI account.
+1. On the iPhone, go to **Settings → Accessibility → Read & Speak → Voices**. Download an **Enhanced** or **Premium** voice in your language. On some iOS versions the section is called **Spoken Content**. [Apple’s voice guide](https://support.apple.com/en-us/111798)
+2. In **M.A.T.T. → Settings → Voice**, choose the voice for your assistant. For Roberto, try **Carlos (Enhanced)** or **Jorge (Enhanced)** in Spanish, or **Gordon (Enhanced)** in English, if listed. Use the speaker button to preview it. In PC dictation mode, change **Voice preview language** to switch the list between Spanish and English.
+3. Dictation and playback have separate settings. You can keep Whisper for input and use the downloaded iPhone voice for replies. The app lists the voices iOS makes available to it.
 
-```bash
-bash scripts/capture-ios.sh
-```
+An upcoming app revision prioritizes installed **Premium** and **Enhanced** voices in automatic mode and keeps your manual choice when it matches the language.
 
-**On an iPhone.** The newer pilot is distributed by invitation through TestFlight. To work with real conversations, pair the app with your own computer running the Python gateway. The current setup targets WSL on Windows and expects an authenticated provider CLI, the model selector, and the usage monitor. Setup still requires some configuration. [Local setup guide](docs/SETUP.md)
+## How it works
 
-The TestFlight pilot is ahead of this public preview. It adds QR pairing, optional PC dictation with Whisper, completion notifications, and a broader local conversation catalog. The next voice update adds commands like **“Hola Dalio, quiero empezar una nueva conversación con Claude Opus 5.5 High.”** That opens a Trading thread with the requested settings. The provider starts work when you send the first task.
+The **SwiftUI client** connects over private HTTPS on Tailscale to a **Python gateway** on the paired computer. Pairing uses a one-time QR code in the pilot, and the iPhone keeps its credential in Keychain. The gateway indexes local provider sessions and keeps request receipts in SQLite. Queues are scoped to conversations so different threads can progress independently.
 
-## Where the data goes
+Clear commands are resolved by rules on the PC. An optional local MiniLM model can rank similar threads when the destination is ambiguous. Local routing and Whisper transcription consume no provider quota. Once a task is dispatched, the selected coding agent processes the request under its own access and data policies.
 
-The iPhone talks to the paired computer over private HTTPS on Tailscale. The gateway searches your available sessions and stores request history locally. In the pilot’s **Automatic on PC** mode, Whisper transcribes on the computer and detects English or Spanish. Python rules handle clear commands. The pilot can use MiniLM on the PC’s CPU to rank similar threads. Neither local transcription nor routing uses provider quota. When you send a task, the selected coding agent processes the request under its own permissions and data policies.
+## Try it or review the source
 
-A TestFlight invitation gives someone the app. Each tester should pair their own computer or use an isolated demo workspace.
+- **Public preview.** Open [`ios/Jarvis.xcodeproj`](ios/Jarvis.xcodeproj/project.pbxproj) in Xcode on a Mac with an iPhone simulator. Run `bash scripts/capture-ios.sh` to capture the sample flows using fictional data and no AI credentials.
+- **Internal TestFlight pilot.** Install by invitation and pair your own computer to use real conversations. The current gateway setup targets WSL on Windows and expects an authenticated provider CLI, the model selector, and the usage monitor. The pilot includes newer features than this public preview. [Local setup](docs/SETUP.md)
+- **Validation.** The project includes gateway tests for routing, duplicate submissions, pairing, and conversation recovery, plus native builds and screenshots in CI. Run the gateway checks with `python3 -B -m unittest discover -s tests -v`.
 
-## Explore the code
-
-- [iPhone app](ios/Jarvis/) · SwiftUI, conversation UI, and voice
-- [Python gateway](gateway/) · Conversation discovery, routing, and request tracking
-- [Design notes](DESIGN.md) · Interface decisions and references
-- [Beads](.beads/README.md) · [Project memory](.memory/README.md) · [Agent instructions](AGENTS.md)
-
-Run gateway checks with `python3 -B -m unittest discover -s tests -v`.
+[iPhone source](ios/Jarvis/) · [Gateway](gateway/) · [Design decisions](DESIGN.md) · [Project memory](.memory/README.md) · [Beads](.beads/README.md)
