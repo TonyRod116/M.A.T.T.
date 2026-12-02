@@ -1,6 +1,6 @@
 # M.A.T.T.
 
-**Much Above Typical Tech** · Modular Artificial Thinking & Tasking
+**Much Above Typical Tech**
 
 M.A.T.T. is a native iPhone app for working with coding agents on your computer. A voice request can reopen an existing conversation, start a new one in the right repository, or report what is still running. The app preserves the original session so you can switch devices and pick up the work in context.
 
