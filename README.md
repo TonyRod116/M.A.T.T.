@@ -39,8 +39,8 @@ Most mobile AI apps trap you in disposable cloud chats that have no idea what is
 
 M.A.T.T. bridges that gap cleanly:
 - **Same real threads, zero copy-paste.** Resume your existing Codex and Claude sessions by their original IDs so switching between iPhone and desktop is seamless.
-- **Hands-free, not tap-heavy *(TestFlight pilot)*.** Continuous J.A.R.V.I.S. conversation mode talks back with personality, summarizes code-heavy replies into 1–2 spoken sentences, re-opens the mic naturally, and stays quiet the instant you tap the header mute button or say *“thanks”* / *“that's all”*.
-- **Your GPU stays free for work or gaming *(TestFlight pilot)*.** Voice models sleep at **0 MiB VRAM** until you open the app, warm up automatically in the background, and shut down completely from your Windows taskbar tray or macOS menu bar when you're back at your desk.
+- **Hands-free, not tap-heavy.** Continuous J.A.R.V.I.S. conversation mode talks back with personality, summarizes code-heavy replies into 1–2 spoken sentences, re-opens the mic naturally, and stays quiet the instant you tap the header mute button or say *“thanks”* / *“that's all”*.
+- **Your GPU stays free for work or gaming.** Voice models sleep at **0 MiB VRAM** until you open the app, warm up automatically in the background, and shut down completely from your Windows taskbar tray or macOS menu bar when you're back at your desk.
 
 ---
 
@@ -61,7 +61,7 @@ flowchart LR
     GW --> Push --> iPhone
 ```
 
-### The features that make it feel alive *(internal TestFlight pilot)*
+### The features that make it feel alive
 - **Instant `<15 ms` voice waves (zero inertia):** PC dictation captures directly from `AVAudioEngine` (512-sample taps, 5 live Goertzel frequency bands from `180 Hz` to `4200 Hz`) into a lock-guarded `LiveAudioMeter` read at 60/120 fps inside `Canvas` with **0 SwiftUI view re-renders**. The moment you speak, the arcs erupt; the moment you pause, they snap flat in ~80 ms.
 - **Interruptible voice (hardware AEC barge-in):** While M.A.T.T. reads a reply aloud, iOS `.voiceChat` hardware echo cancellation filters out its own speaker so you can interrupt naturally just by speaking (`≥320 ms` above ambient noise)—plus adaptive silence detection (`1.05 s` after full phrases, `1.8 s` after brief openings).
 - **Spoken version & thread matching:** Say *“1.5.1”*, *“one point five point one”*, or *“1.5.1 and tell me what failed”*—normalizes spoken numbers and dotted versions (`1.5.1` ↔ `v1.5.1`), narrows if two threads collide, or picks and dispatches in one breath.
@@ -72,7 +72,7 @@ flowchart LR
 
 ---
 
-## Adaptive local voice profiles *(TestFlight pilot)*
+## Adaptive local voice profiles
 
 | Profile | Target hardware | Speech-to-Text (STT) | Text-to-Speech (TTS) | Idle VRAM |
 | --- | --- | --- | --- | --- |
@@ -95,8 +95,8 @@ flowchart LR
 
 ## Try it or review the source
 
-- **Public preview snapshot:** Open [`ios/Jarvis.xcodeproj`](ios/Jarvis.xcodeproj/project.pbxproj) in Xcode on a Mac with an iPhone simulator, or run `bash scripts/capture-ios.sh` to capture the sample flows using fictional data and no AI credentials.
-- **Internal TestFlight pilot:** Features marked *(TestFlight pilot)* are already live in the private release branch and internal TestFlight build, ahead of this public code snapshot. See [Local setup](docs/SETUP.md) and [TestFlight release notes](docs/TESTFLIGHT.md).
+- **Preview in Xcode:** Open [`ios/Jarvis.xcodeproj`](ios/Jarvis.xcodeproj/project.pbxproj) in Xcode on a Mac with an iPhone simulator, or run `bash scripts/capture-ios.sh` to capture the sample flows using fictional data and no AI credentials.
+- **Setup & releases:** See [Local setup](docs/SETUP.md) and [TestFlight release notes](docs/TESTFLIGHT.md) for wiring up your own computer and device.
 - **Run the gateway test suite locally:**
 
 ```sh
