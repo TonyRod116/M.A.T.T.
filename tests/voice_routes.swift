@@ -125,6 +125,26 @@ import Foundation
         if case .selected(let picked, let instr) = SpokenThreadMatcher.match(spoken: "la 1.5.1 y revisa qué tests fallan", rows: [v151, v152], allCandidates: [v151, v152]) {
             precondition(picked.id == "c-151" && instr == "revisa qué tests fallan")
         } else { preconditionFailure("Expected 1.5.1 + instruction match") }
-        print("Alias, dirección privada y cola de lectura verificados.")
+        let buildApp = ParsedSpeech.parse("Hola BuildApp. Revisa el login.", persona: .jarvis, alias: alias)
+        precondition(buildApp.persona == .roberto && buildApp.text == "Revisa el login")
+        let ras = ParsedSpeech.parse("Hola RaS. Revisa el mapa.", persona: .jarvis, alias: alias)
+        precondition(ras.persona == .rato && ras.text == "Revisa el mapa")
+        let fastJSON = Data(#"{"action":"fast_answer","answer":"Un mutex evita condiciones de carrera.","route_label":"Capa 1 · 0 cuota · 0 VRAM","latency_ms":290}"#.utf8)
+        let fastPlan = try! decoder.decode(RoutePlan.self, from: fastJSON)
+        precondition(fastPlan.action == .fastAnswer && fastPlan.routeLabel == "Capa 1 · 0 cuota · 0 VRAM" && fastPlan.latencyMs == 290)
+        let studioJSON = Data(#"{"action":"local_studio","persona":"jarvis","provider":"local","local_mode":"hyperframes","local_profile":"deep","skill":"buildapp-marketing","instruction":"/buildapp-marketing Crea un anuncio","title":"Cine + BuildApp Marketing","route_label":"Local · Cine + BuildApp Marketing · 0 cuota"}"#.utf8)
+        let studioPlan = try! decoder.decode(RoutePlan.self, from: studioJSON)
+        precondition(studioPlan.action == .localStudio && studioPlan.provider == .local && studioPlan.localMode == "hyperframes" && studioPlan.localProfile == "deep")
+        let sysJSON = Data(#"{"action":"system_action","systemAction":"memory_saved","answer":"Guardado en memoria.","route_label":"Memoria · Guardado · 0 cuota"}"#.utf8)
+        let sysPlan = try! decoder.decode(RoutePlan.self, from: sysJSON)
+        precondition(sysPlan.action == .systemAction && sysPlan.systemAction == "memory_saved")
+        let localTicketJSON = Data(#"{"id":"loc-1","persona":"jarvis","text":"/buildapp-marketing anuncio","status":"completed","provider":"local","model":"hyperframes (deep)","usage":0,"route_reason":"Resultado parcial · guía buildapp-marketing","fast":0}"#.utf8)
+        let localTicket = try! decoder.decode(Ticket.self, from: localTicketJSON)
+        precondition(localTicket.receiptText.contains("Local AI") && localTicket.hasAuditWarning && localTicket.consumptionText == "Local · 0 tokens")
+        let sub = Submission(id: "s1", persona: .jarvis, text: "hola", fast: false, conversation: "c1", profile: "deep")
+        let subData = try! JSONEncoder().encode(sub)
+        let subBack = try! JSONDecoder().decode(Submission.self, from: subData)
+        precondition(subBack.profile == "deep")
+        print("Alias, dirección privada, orquestador y cola de lectura verificados.")
     }
 }

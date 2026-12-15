@@ -31,6 +31,13 @@ struct JarvisClient {
         config.httpShouldSetCookies = false
         return URLSession(configuration: config, delegate: RejectRedirects(), delegateQueue: nil)
     }()
+    private static let orchestrateSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 30
+        config.httpShouldSetCookies = false
+        return URLSession(configuration: config, delegate: RejectRedirects(), delegateQueue: nil)
+    }()
     private static let streamSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 60
@@ -92,8 +99,9 @@ struct JarvisClient {
         return try Credentials(address: link.url.absoluteString, token: result.token)
     }
 
-    func conversations(full: Bool = false) async throws -> ConversationLibrary {
-        try await request(full ? "v1/conversations/all" : "v1/conversations")
+    func conversations(full: Bool = false, includeLocal: Bool = true) async throws -> ConversationLibrary {
+        let query = includeLocal ? [URLQueryItem(name: "include_local", value: "1")] : nil
+        return try await request(full ? "v1/conversations/all" : "v1/conversations", queryItems: query)
     }
 
     func historyPayload(_ conversation: Conversation) async throws -> HistoryPayload {
@@ -133,6 +141,13 @@ struct JarvisClient {
         let value = Routing(text: text, focus: focus, aliases: aliases, language: language.code,
                             speak: speak ? true : nil, createInRepo: createInRepo ? true : nil)
         return try await request("v1/resolve", body: JSONEncoder().encode(value))
+    }
+
+    func orchestrate(_ text: String, focus: String?, aliases: [String: String],
+                     language: DictationLanguage, speak: Bool, createInRepo: Bool = false) async throws -> RoutePlan {
+        let value = Routing(text: text, focus: focus, aliases: aliases, language: language.code,
+                            speak: speak, createInRepo: createInRepo)
+        return try await request("v1/orchestrate", body: JSONEncoder().encode(value), using: Self.orchestrateSession)
     }
 
     func create(id: String, persona: Persona, title: String, provider: Provider,
@@ -236,14 +251,21 @@ struct JarvisClient {
         }
     }
 
-    private func request<T: Decodable>(_ path: String, body: Data? = nil,
+    private func request<T: Decodable>(_ path: String, queryItems: [URLQueryItem]? = nil,
+                                       body: Data? = nil,
                                        contentType: String = "application/json",
                                        using session: URLSession? = nil) async throws -> T {
         guard connection.url.scheme == "https",
               connection.url.host?.lowercased().hasSuffix(".ts.net") == true else {
             throw JarvisError(message: "Connect using the private Tailscale address.")
         }
-        var request = URLRequest(url: connection.url.appendingPathComponent(path))
+        var endpoint = connection.url.appendingPathComponent(path)
+        if let queryItems, !queryItems.isEmpty,
+           var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) {
+            components.queryItems = queryItems
+            if let composed = components.url { endpoint = composed }
+        }
+        var request = URLRequest(url: endpoint)
         request.setValue("Bearer " + connection.token, forHTTPHeaderField: "Authorization")
         if let body {
             request.httpMethod = "POST"

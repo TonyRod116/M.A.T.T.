@@ -93,7 +93,13 @@ struct WorkspaceMark: View {
             case .trading:
                 Image("TradingMark").resizable().scaledToFit()
             case .jarvis:
-                if row.project == nil || row.project == "M.A.T.T." {
+                if row.provider == .local {
+                    Image(systemName: "cpu")
+                        .font(.system(size: size * 0.44, weight: .semibold))
+                        .foregroundStyle(Desk.accent)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Desk.accentSoft)
+                } else if row.project == nil || row.project == "M.A.T.T." || row.project == "General" {
                     Image("MattMark").resizable().scaledToFit()
                 } else {
                     Image(systemName: "folder")

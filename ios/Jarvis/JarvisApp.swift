@@ -41,6 +41,7 @@ struct Home: View {
     @State private var watchingFromLibrary = false
     @State private var greetingLine: String?
     @State private var copiedTicketID: String?
+    @State private var copiedInstant = false
     @State private var showingConnectionInfo = false
     @State private var renamingThread = false
     @State private var renameDraft = ""
@@ -602,7 +603,7 @@ struct Home: View {
                 onboardingView
             } else {
                 VStack(spacing: 12) {
-                    if model.choice == nil && model.proposed == nil && !composing,
+                    if model.choice == nil && model.proposed == nil && model.instantReply == nil && !composing,
                        let liveRow = activeRunningConversation {
                         Button { openThread(liveRow) } label: {
                             HStack(spacing: 10) {
@@ -635,12 +636,14 @@ struct Home: View {
                         .padding(.horizontal, 18)
                         .padding(.top, 4)
                     }
-                    if model.choice == nil && !composing { Spacer(minLength: 4) }
+                    if model.choice == nil && model.instantReply == nil && !composing { Spacer(minLength: 4) }
                     if !composing || voice.listening { voiceControl }
                     if let plan = model.choice {
                         clarification(plan)
                     } else if let proposed = model.proposed {
                         destination(proposed)
+                    } else if let reply = model.instantReply {
+                        instantReplyCard(reply)
                     } else if composing && !model.conversations.isEmpty {
                         recentQuickPicks
                     } else if !voice.listening && !voice.transcribing && !model.sending {
@@ -654,7 +657,7 @@ struct Home: View {
                             .padding(.horizontal, 22)
                         }
                     }
-                    if model.choice == nil { Spacer(minLength: 4) }
+                    if model.choice == nil && model.instantReply == nil { Spacer(minLength: 4) }
                     composer(inThread: false)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -667,9 +670,9 @@ struct Home: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 suggestionChip(language == .spanish ? "¿Qué tengo corriendo?" : "What is running?")
-                suggestionChip(language == .spanish ? "¿Cuánta cuota me queda?" : "Check usage")
-                suggestionChip(language == .spanish ? "Hola Dalio" : "Hello Dalio")
-                suggestionChip(language == .spanish ? "Nueva conversación" : "New thread")
+                suggestionChip(language == .spanish ? "¿Cuánta VRAM queda?" : "Check VRAM")
+                suggestionChip(language == .spanish ? "Hola Trading" : "Hello Trading")
+                suggestionChip(language == .spanish ? "Crea un anuncio BuildApp" : "Create BuildApp ad")
             }
             .padding(.horizontal, 20)
             .padding(.trailing, 18)
@@ -685,6 +688,88 @@ struct Home: View {
                 endPoint: .trailing
             )
         )
+    }
+
+    private func instantReplyCard(_ reply: InstantReply) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    if let badge = reply.routeLabel, !badge.isEmpty {
+                        Text(badge)
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Desk.accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Desk.accentSoft, in: Capsule())
+                            .lineLimit(1)
+                    }
+                    if let ms = reply.latencyMs {
+                        Text("\(ms) ms")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        voice.mute()
+                        model.instantReply = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                            .background(Desk.elevated, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss reply")
+                }
+
+                if !reply.question.isEmpty {
+                    Text(reply.question)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+
+                MarkdownAnswer(text: reply.answer, font: replyFont)
+
+                HStack(spacing: 14) {
+                    Button {
+                        speakReport(reply.answer)
+                    } label: {
+                        Label("Listen", systemImage: "speaker.wave.2")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Desk.accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Desk.accentSoft, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 34)
+
+                    Button {
+                        UIPasteboard.general.string = reply.answer
+                        copiedInstant = true
+                        Task {
+                            try? await Task.sleep(for: .seconds(1.6))
+                            copiedInstant = false
+                        }
+                    } label: {
+                        Label(copiedInstant ? "Copied" : "Copy",
+                              systemImage: copiedInstant ? "checkmark" : "doc.on.doc")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 34)
+
+                    Spacer()
+                }
+            }
+            .padding(15)
+            .tactileCard(radius: 18, highlight: Desk.accent.opacity(0.42))
+            .padding(.horizontal, 18)
+        }
+        .defaultScrollAnchor(.top)
     }
 
     private func suggestionChip(_ phrase: String) -> some View {
@@ -745,56 +830,15 @@ struct Home: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Menu {
-                    Button {
-                        renameDraft = row.title
-                        renamingThread = true
-                    } label: { Label("Rename thread", systemImage: "pencil") }
-                    if row.provider == .openai {
-                        Menu("Model override") {
-                            Button("Automatic") { sendSlash("/model auto") }
-                            Button("gpt-6.2-astra") { sendSlash("/model gpt-6.2-astra") }
-                            Button("gpt-6.2-sol") { sendSlash("/model gpt-6.2-sol") }
-                            Button("gpt-6-luna") { sendSlash("/model gpt-6-luna") }
-                        }
-                    } else if row.provider == .claude {
-                        Menu("Model override") {
-                            Button("Automatic") { sendSlash("/model auto") }
-                            Button("Claude Opus 5.5") { sendSlash("/model claude-opus-5-5") }
-                            Button("Claude Sonnet 5.5") { sendSlash("/model claude-sonnet-5-5") }
-                        }
-                    } else if row.provider == .gemini && model.antigravityAcpAvailable {
-                        Menu("Model override") {
-                            Button("Automatic") { sendSlash("/model auto") }
-                            Button("Gemini 4 Neon XHigh") { sendSlash("/model gemini-4-neon-xhigh") }
-                            Button("Gemini 4 Neon High") { sendSlash("/model gemini-4-neon-high") }
-                            Button("Gemini 4 Carbon") { sendSlash("/model gemini-4-carbon-medium") }
-                        }
-                    }
-                    if row.provider != .gemini || model.antigravityAcpAvailable {
-                        Menu("Effort override") {
-                            ForEach(["auto", "low", "medium", "high", "xhigh"], id: \.self) { level in
-                                Button(level.capitalized) { sendSlash("/effort \(level)") }
-                            }
-                        }
-                    }
-                    Button {
-                        model.notificationWatch = row
-                    } label: { Label("Notify when finished", systemImage: "bell") }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 32, height: 32)
-                        .background(Desk.surface, in: Circle())
-                        .overlay { Circle().stroke(Desk.line, lineWidth: 1) }
-                        .frame(width: 40, height: 40)
-                }
-                .accessibilityLabel("Thread actions")
+                threadActionsMenu(row)
             }
             .padding(.horizontal, 18)
             .overlay(alignment: .bottom) { Rectangle().fill(Desk.line).frame(height: 1).padding(.horizontal, 18) }
 
+            let personaLabel = model.name(for: row.persona)
+            let spaceBadge = personaLabel.caseInsensitiveCompare(row.projectName) == .orderedSame
+                ? row.projectName
+                : "\(personaLabel) · \(row.projectName)"
             HStack(alignment: .center, spacing: 12) {
                 WorkspaceMark(row: row, size: 40)
                 VStack(alignment: .leading, spacing: 4) {
@@ -804,7 +848,7 @@ struct Home: View {
                         .lineLimit(1)
                         .accessibilityAddTraits(.isHeader)
                     HStack(spacing: 6) {
-                        Text("\(model.name(for: row.persona)) · \(row.projectName)")
+                        Text(spaceBadge)
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 7)
@@ -844,6 +888,80 @@ struct Home: View {
     private func sendSlash(_ command: String) {
         model.draft = command
         Task { await model.resolveDraft(language: language, typed: true, inThread: true, open: openThread) }
+    }
+
+    private func threadActionsMenu(_ row: Conversation) -> some View {
+        Menu {
+            Button {
+                renameDraft = row.title
+                renamingThread = true
+            } label: { Label("Rename thread", systemImage: "pencil") }
+            if row.provider == .openai {
+                Menu("Model override") {
+                    Button("Automatic") { sendSlash("/model auto") }
+                    Button("gpt-6.2-astra") { sendSlash("/model gpt-6.2-astra") }
+                    Button("gpt-6.2-sol") { sendSlash("/model gpt-6.2-sol") }
+                    Button("gpt-6-luna") { sendSlash("/model gpt-6-luna") }
+                }
+            } else if row.provider == .claude {
+                Menu("Model override") {
+                    Button("Automatic") { sendSlash("/model auto") }
+                    Button("Claude Opus 5.5") { sendSlash("/model claude-opus-5-5") }
+                    Button("Claude Sonnet 5.5") { sendSlash("/model claude-sonnet-5-5") }
+                }
+            } else if row.provider == .gemini && model.antigravityAcpAvailable {
+                Menu("Model override") {
+                    Button("Automatic") { sendSlash("/model auto") }
+                    Button("Gemini 4 Neon XHigh") { sendSlash("/model gemini-4-neon-xhigh") }
+                    Button("Gemini 4 Neon High") { sendSlash("/model gemini-4-neon-high") }
+                    Button("Gemini 4 Carbon") { sendSlash("/model gemini-4-carbon-medium") }
+                }
+            } else if row.provider == .local {
+                Menu("Local specialist") {
+                    Button("Auto (Hermes)") { sendSlash("/model auto") }
+                    Button("Qwen4") { sendSlash("/model qwen") }
+                    Button("Coder Next") { sendSlash("/model codigo") }
+                    Button("Gemma 4") { sendSlash("/model gemma") }
+                    Button("Z-Image Turbo") { sendSlash("/model imagen") }
+                    Button("LTX 2.5") { sendSlash("/model ltx") }
+                    Button("Wan 2.2") { sendSlash("/model video") }
+                    Button("HyperFrames (Cine)") { sendSlash("/model hyperframes") }
+                    Button("ACE-Step") { sendSlash("/model musica") }
+                }
+                Menu("Quality profile") {
+                    ForEach(LocalQualityProfile.allCases) { profile in
+                        Button {
+                            model.localProfile = profile
+                        } label: {
+                            if model.localProfile == profile {
+                                Label(profile.label, systemImage: "checkmark")
+                            } else {
+                                Text(profile.label)
+                            }
+                        }
+                    }
+                }
+            }
+            if row.provider != .local && (row.provider != .gemini || model.antigravityAcpAvailable) {
+                Menu("Effort override") {
+                    ForEach(["auto", "low", "medium", "high", "xhigh"], id: \.self) { level in
+                        Button(level.capitalized) { sendSlash("/effort \(level)") }
+                    }
+                }
+            }
+            Button {
+                model.notificationWatch = row
+            } label: { Label("Notify when finished", systemImage: "bell") }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 32, height: 32)
+                .background(Desk.surface, in: Circle())
+                .overlay { Circle().stroke(Desk.line, lineWidth: 1) }
+                .frame(width: 40, height: 40)
+        }
+        .accessibilityLabel("Thread actions")
     }
 
     private func stopVoice() {
@@ -1006,6 +1124,8 @@ struct Home: View {
         ConversationInbox(rows: model.conversations, repositories: model.repositories, error: model.libraryError, pins: $conversationPins,
                           project: $libraryProject,
                           connection: sheet == nil ? model.connection : nil,
+                          antigravityAvailable: model.antigravityAcpAvailable,
+                          localAiAvailable: model.localAiAvailable,
                           refresh: { await model.refresh(fullLibrary: true) }) { row in
             let wasCorrecting = correcting
             sheet = nil
@@ -1032,6 +1152,15 @@ struct Home: View {
                         .lineLimit(1)
                 }
                 Spacer()
+            }
+            if let badge = model.lastRouteLabel, !badge.isEmpty {
+                Text(badge)
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(tone)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(tone.opacity(0.14), in: Capsule())
+                    .lineLimit(1)
             }
             if !model.proposedText.isEmpty {
                 Text("“\(model.proposedText)”")
@@ -1262,6 +1391,10 @@ struct Home: View {
             line = spokenLanguage == .spanish
                 ? "Listo Tony, estamos en \(row.title). ¿Qué hacemos?"
                 : "Opened \(row.title). What's next, Tony?"
+        } else if row.provider == .local {
+            line = spokenLanguage == .spanish
+                ? "Lanzando en local sin gastar cuota en \(row.title)."
+                : "Sending locally to \(row.title), zero cloud quota."
         } else {
             let engine = [row.provider.name, row.modelLabel, row.effortOverride].compactMap { $0 }.joined(separator: ", ")
             line = spokenLanguage == .spanish
@@ -1427,7 +1560,7 @@ struct Home: View {
     }
 
     private var voiceControl: some View {
-        let compact = model.choice != nil || model.proposed != nil
+        let compact = model.choice != nil || model.proposed != nil || model.instantReply != nil
         let frameSize: CGFloat = compact ? 116 : 252
         return VStack(spacing: compact ? 6 : 10) {
             ZStack {
@@ -1446,7 +1579,8 @@ struct Home: View {
             .frame(height: compact ? 86 : 244)
 
             if compact {
-                Text(model.proposed != nil ? "Tap mic to correct by voice" : "Tap mic to choose by voice")
+                Text(model.proposed != nil ? "Tap mic to correct by voice" :
+                        model.choice != nil ? "Tap mic to choose by voice" : "Tap mic to ask anything")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -1642,6 +1776,14 @@ struct Home: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(ticket.status == "completed" || ticket.isPending ? accent : ticket.status == "cancelled" ? Color.secondary : Desk.warning)
                     .lineLimit(1)
+                if ticket.hasAuditWarning {
+                    Label("Partial result", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Desk.warning)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Desk.warning.opacity(0.16), in: Capsule())
+                }
                 Spacer()
                 if ticket.isPending {
                     Button("Cancel") {
@@ -1774,8 +1916,44 @@ struct Home: View {
                     .foregroundStyle(.secondary)
                 }
             }
+            if inThread && model.active?.provider == .local {
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach(LocalQualityProfile.allCases) { profile in
+                            Button {
+                                model.localProfile = profile
+                            } label: {
+                                if model.localProfile == profile {
+                                    Label(profile.label, systemImage: "checkmark")
+                                } else {
+                                    Text(profile.label)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "cpu")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("Local · \(model.localProfile.label)")
+                                .font(.caption2.weight(.semibold))
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8, weight: .semibold))
+                        }
+                        .foregroundStyle(Desk.accent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Desk.accentSoft, in: Capsule())
+                        .overlay { Capsule().stroke(Desk.accent.opacity(0.32), lineWidth: 1) }
+                    }
+                    .accessibilityLabel("Local quality profile")
+                    Spacer()
+                }
+            }
             if inThread && model.draft.hasPrefix("/") {
-                Text("/rename <title>  ·  /model  ·  /effort").font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(model.active?.provider == .local
+                     ? "/buildapp-marketing <prompt>  ·  /rename  ·  /model"
+                     : "/rename <title>  ·  /model  ·  /effort")
+                    .font(.caption.monospaced()).foregroundStyle(.secondary)
             }
             HStack(alignment: .bottom, spacing: 8) {
                 TextField(inThread ? "Message or /…" : "Or type a request…", text: $model.draft, axis: .vertical)

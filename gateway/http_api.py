@@ -211,6 +211,7 @@ def handler(gateway, token):
                     "stt": stt,
                     "tts": tts,
                     "antigravity_acp": gateway.antigravity is not None,
+                    "local_ai": bool(gateway.local_bridge and gateway.local_bridge.configured()),
                 }
                 if gateway.catalog:
                     result["repositories"] = gateway.catalog.repositories()

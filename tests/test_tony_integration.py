@@ -397,6 +397,13 @@ class MemoryIncidentsDocumentsTests(unittest.TestCase):
                 self.assertEqual(len(inc_after), 1)
                 self.assertEqual(inc_after[0]["severity"], "warn")
                 self.assertIn("movimiento mínimo", inc_after[0]["detail"])
+
+                # 9. GET /v1/conversations?include_local=1 exposes local_ai flag and local threads for iOS
+                code, raw = req_json("GET", "/v1/conversations?include_local=1")
+                self.assertEqual(code, 200)
+                lib = json.loads(raw)
+                self.assertTrue(lib.get("local_ai"))
+                self.assertTrue(any(c["id"] == loc_cid and c["provider"] == "local" for c in lib["conversations"]))
             finally:
                 srv.shutdown()
                 srv.server_close()

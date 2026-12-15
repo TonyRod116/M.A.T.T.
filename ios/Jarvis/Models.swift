@@ -64,25 +64,26 @@ enum Persona: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
     var name: String {
         switch self {
-        case .jarvis: return "Jarvis"
-        case .roberto: return "Roberto"
-        case .trading: return "Dalio"
-        case .rato: return "Solete"
+        case .jarvis: return "M.A.T.T."
+        case .roberto: return "BuildApp"
+        case .trading: return "Trading"
+        case .rato: return "RaS"
         }
     }
     var recognitionNames: [String] {
         switch self {
-        case .trading: [name, "Trading", project]
-        case .rato: [name, project]
-        default: [name]
+        case .jarvis: return ["M.A.T.T.", "Matt", "Jarvis"]
+        case .roberto: return ["BuildApp", "Build App", "Roberto"]
+        case .trading: return ["Trading", "MTM Trading", "Dalio"]
+        case .rato: return ["RaS", "Rato al Sol", "Solete"]
         }
     }
     var project: String {
         switch self {
-        case .jarvis: return "General"
+        case .jarvis: return "M.A.T.T."
         case .roberto: return "BuildApp"
-        case .trading: return "MTM Trading"
-        case .rato: return "Rato al Sol"
+        case .trading: return "Trading"
+        case .rato: return "RaS"
         }
     }
     var rate: Float {
@@ -96,28 +97,52 @@ enum Persona: String, CaseIterable, Identifiable, Codable {
 
     func voiceSample(_ language: DictationLanguage) -> String {
         switch (self, language) {
-        case (.jarvis, .spanish): "Hola, Tony. ¿En qué quieres trabajar hoy?"
+        case (.jarvis, .spanish): "Hola, Tony. ¿En qué trabajamos hoy?"
         case (.jarvis, .english): "Hello, Tony. What are we working on today?"
         case (.roberto, .spanish): "Dime qué parte de BuildApp revisamos."
         case (.roberto, .english): "Tell me where to start in BuildApp."
-        case (.trading, .spanish): "Primero los datos. ¿Qué comprobamos?"
-        case (.trading, .english): "Data first. What are we checking?"
-        case (.rato, .spanish): "¿Buscamos un buen sitio al sol?"
-        case (.rato, .english): "Shall we find a good spot in the sun?"
+        case (.trading, .spanish): "Primero los datos. ¿Qué comprobamos en Trading?"
+        case (.trading, .english): "Data first. What are we checking in Trading?"
+        case (.rato, .spanish): "¿Qué revisamos en Rato al Sol?"
+        case (.rato, .english): "What should we check in Rato al Sol?"
         }
     }
 }
 
 enum Provider: String, Codable, CaseIterable {
-    case openai, claude, gemini
+    case openai, claude, gemini, local
 
     var name: String {
         switch self {
         case .openai: return "Codex"
         case .claude: return "Claude"
         case .gemini: return "Antigravity"
+        case .local: return "Local AI"
         }
     }
+}
+
+enum LocalQualityProfile: String, CaseIterable, Identifiable, Codable {
+    case fast, smart, quality, deep, max
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .fast: return "Fast"
+        case .smart: return "Auto"
+        case .quality: return "Quality"
+        case .deep: return "Deep"
+        case .max: return "Max"
+        }
+    }
+}
+
+struct InstantReply: Equatable {
+    let question: String
+    let answer: String
+    let routeLabel: String?
+    let latencyMs: Int?
+    let isSystem: Bool
 }
 
 struct Conversation: Codable, Identifiable, Equatable {
@@ -139,6 +164,20 @@ struct Conversation: Codable, Identifiable, Equatable {
         switch modelOverride {
         case "claude-opus-5-5": return "Opus 5.5"
         case "claude-sonnet-5-5": return "Sonnet 5.5"
+        case "gemini-4-neon-xhigh": return "Neon XHigh"
+        case "gemini-4-neon-high": return "Neon High"
+        case "gemini-4-carbon-medium": return "Carbon"
+        case "auto": return "Auto"
+        case "imagen": return "Z-Image"
+        case "editar": return "FLUX"
+        case "ltx": return "LTX 2.5"
+        case "video": return "Wan 2.2"
+        case "musica": return "ACE-Step"
+        case "hyperframes": return "Cine"
+        case "codigo": return "Coder Next"
+        case "qwen": return "Qwen4"
+        case "gemma": return "Gemma 4"
+        case "deepseek": return "DeepSeek"
         default: return modelOverride
         }
     }
@@ -477,10 +516,16 @@ struct ConversationLibrary: Decodable {
     let stt: VoiceEngineInfo?
     let tts: VoiceEngineInfo?
     let antigravityAcp: Bool?
+    let localAi: Bool?
 }
 
 struct RoutePlan: Decodable {
-    enum Action: String, Decodable { case resume, new, choose, browse, open, report }
+    enum Action: String, Decodable {
+        case resume, new, choose, browse, open, report
+        case fastAnswer = "fast_answer"
+        case systemAction = "system_action"
+        case localStudio = "local_studio"
+    }
     let action: Action
     let conversation: Conversation?
     let choices: [Conversation]?
@@ -496,6 +541,17 @@ struct RoutePlan: Decodable {
     var openOnly: Bool? = nil
     var model: String? = nil
     var effort: String? = nil
+    var answer: String? = nil
+    var routeLabel: String? = nil
+    var routeLevel: Int? = nil
+    var localMode: String? = nil
+    var localProfile: String? = nil
+    var specialist: String? = nil
+    var skill: String? = nil
+    var systemAction: String? = nil
+    var readOnly: Bool? = nil
+    var sierraGuard: Bool? = nil
+    var latencyMs: Int? = nil
 }
 
 struct ComputerSpeechPause {
@@ -546,8 +602,13 @@ struct Ticket: Decodable, Identifiable {
     let conversation: String?
     let seen: Int?
     let progress: String?
+    let routeReason: String?
 
     var isPending: Bool { status == "queued" || status == "running" }
+    var hasAuditWarning: Bool {
+        (routeReason?.localizedCaseInsensitiveContains("resultado parcial") == true)
+            || (answer?.localizedCaseInsensitiveContains("resultado parcial") == true)
+    }
     var decisionText: String? {
         switch category {
         case "mechanical": return "Focused question"
@@ -559,11 +620,19 @@ struct Ticket: Decodable, Identifiable {
         }
     }
     var receiptText: String {
-        let service = provider == "claude" ? "Claude" : "Codex"
+        let service: String = {
+            switch provider {
+            case "claude": return "Claude"
+            case "gemini": return "Antigravity"
+            case "local": return "Local AI"
+            default: return "Codex"
+            }
+        }()
         let fields: [String?] = [
             service, model, effort, fast == 1 ? "Turbo requested" : nil,
             reroutedModel.map { "Codex switched to \($0)" }, decisionText,
             quotaAtStart.map { "\(Int($0.rounded()))% usage allowance at start" },
+            provider == "local" ? routeReason : nil,
         ]
         return fields.compactMap { $0 }.joined(separator: " · ")
     }
@@ -575,7 +644,7 @@ struct Ticket: Decodable, Identifiable {
                 : "\((Double(milliseconds) / 1000).formatted(.number.precision(.fractionLength(0...1)))) s"
         }
         let total: String?
-        if usage == 0 && model == nil {
+        if usage == 0 && (model == nil || provider == "local") {
             total = "Local · 0 tokens"
         } else if let usage {
             total = "\(usage.formatted()) tokens"
@@ -631,13 +700,16 @@ struct Submission: Codable {
     let text: String
     let fast: Bool
     let conversation: String?
+    let profile: String?
 
-    init(id: String, persona: Persona, text: String, fast: Bool, conversation: String? = nil) {
+    init(id: String, persona: Persona, text: String, fast: Bool,
+         conversation: String? = nil, profile: String? = nil) {
         self.id = id
         self.persona = persona
         self.text = text
         self.fast = fast
         self.conversation = conversation
+        self.profile = profile
     }
 }
 

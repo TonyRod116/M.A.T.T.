@@ -54,6 +54,8 @@ struct ConversationInbox: View {
     @Binding var pins: String
     @Binding var project: String?
     let connection: Credentials?
+    var antigravityAvailable: Bool = false
+    var localAiAvailable: Bool = false
     let refresh: () async -> Void
     let select: (Conversation) -> Void
     @State private var search = ""
@@ -195,6 +197,8 @@ struct ConversationInbox: View {
                 NewThreadSheet(
                     repositories: repositories,
                     initialProject: project,
+                    antigravityAvailable: antigravityAvailable,
+                    localAiAvailable: localAiAvailable,
                     client: JarvisClient(connection: connection)
                 ) { row in
                     showingNewThread = false
@@ -304,6 +308,8 @@ struct ConversationInbox: View {
 struct NewThreadSheet: View {
     let repositories: [Repository]
     let initialProject: String?
+    var antigravityAvailable: Bool = false
+    var localAiAvailable: Bool = false
     let client: JarvisClient
     let open: (Conversation) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -325,7 +331,7 @@ struct NewThreadSheet: View {
                 Section("Workspace") {
                     if !repositories.isEmpty {
                         Picker("Project", selection: $selectedRepoID) {
-                            Text("General (Jarvis)").tag("")
+                            Text("M.A.T.T. (General)").tag("")
                             ForEach(repositories) { repo in
                                 Text(repo.name).tag(repo.id)
                             }
@@ -340,6 +346,12 @@ struct NewThreadSheet: View {
                     Picker("AI", selection: $provider) {
                         Text("Codex").tag(Provider.openai)
                         Text("Claude").tag(Provider.claude)
+                        if antigravityAvailable {
+                            Text("Antigravity").tag(Provider.gemini)
+                        }
+                        if localAiAvailable {
+                            Text("Local AI (0 quota)").tag(Provider.local)
+                        }
                     }
                 }
                 .disabled(saving)

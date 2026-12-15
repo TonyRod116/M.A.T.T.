@@ -72,6 +72,10 @@ import UserNotifications
     @Published private(set) var sttEngine: VoiceEngineInfo?
     @Published private(set) var ttsEngine: VoiceEngineInfo?
     @Published private(set) var antigravityAcpAvailable = false
+    @Published private(set) var localAiAvailable = false
+    @Published var localProfile: LocalQualityProfile = .smart
+    @Published private(set) var lastRouteLabel: String?
+    @Published var instantReply: InstantReply?
     @Published private(set) var libraryError: String?
     @Published private(set) var choice: RoutePlan?
     @Published private(set) var proposed: Conversation?
@@ -81,6 +85,7 @@ import UserNotifications
     @Published var notificationWatch: Conversation?
     private var draftText = ""
     private var draftFast = false
+    private var draftLocalProfile: String?
     private var proposalTask: Task<Void, Never>?
     var persona: Persona { active?.persona ?? .jarvis }
     var ttsAvailable: Bool { ttsEngine?.available == true }
@@ -137,6 +142,8 @@ import UserNotifications
         connected = true
         lastSynced = Date()
         whisperAvailable = true
+        antigravityAcpAvailable = true
+        localAiAvailable = true
         sttEngine = VoiceEngineInfo(available: true, engine: "faster-whisper", model: "large-v3-turbo", device: "cuda")
         ttsEngine = VoiceEngineInfo(available: true, engine: "kokoro-82m", model: nil, device: nil)
         let now = Date().timeIntervalSince1970
@@ -196,9 +203,12 @@ import UserNotifications
 
     func saveNames(_ proposed: [String: String]) throws {
         var checked: [String: String] = [:]
-        var owners = Dictionary(uniqueKeysWithValues: Persona.allCases.flatMap { persona in
-            persona.recognitionNames.map { ($0.lowercased(), persona) }
-        })
+        var owners = Dictionary(
+            Persona.allCases.flatMap { persona in
+                persona.recognitionNames.map { ($0.lowercased(), persona) }
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
         for persona in Persona.allCases {
             let value = (proposed[persona.rawValue] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if value.isEmpty { continue }
@@ -237,6 +247,7 @@ import UserNotifications
     func select(_ row: Conversation?) {
         guard active?.id != row?.id else { return }
         active = row
+        instantReply = nil
         jobs = []
         previewTurns = []
     }
@@ -335,12 +346,12 @@ import UserNotifications
         do {
             let library: ConversationLibrary
             do {
-                library = try await client.conversations(full: fullLibrary)
+                library = try await client.conversations(full: fullLibrary, includeLocal: true)
             } catch is URLError {
                 guard !Task.isCancelled else { return }
                 try? await Task.sleep(for: .milliseconds(700))
                 guard !Task.isCancelled else { return }
-                library = try await client.conversations(full: fullLibrary)
+                library = try await client.conversations(full: fullLibrary, includeLocal: true)
             }
             let inbox = library.conversations
             guard !Task.isCancelled, self.connection?.url == connection.url else { return }
@@ -349,6 +360,7 @@ import UserNotifications
             if let stt = library.stt { sttEngine = stt }
             if let tts = library.tts { ttsEngine = tts }
             antigravityAcpAvailable = library.antigravityAcp == true
+            localAiAvailable = library.localAi == true
             if fullLibrary {
                 conversations = inbox
                 libraryError = nil
@@ -418,9 +430,11 @@ import UserNotifications
 
     func retryJob(_ ticket: Ticket) async {
         guard captureScene == nil, !sending, let connection else { return }
+        let profileToSend: String? = ticket.provider == "local" ? localProfile.rawValue : nil
         let request = Submission(id: UUID().uuidString.lowercased(), persona: ticket.persona,
                                  text: ticket.text, fast: ticket.fast == 1,
-                                 conversation: ticket.conversation ?? active?.id)
+                                 conversation: ticket.conversation ?? active?.id,
+                                 profile: profileToSend)
         await transmit(request, using: JarvisClient(connection: connection))
     }
 
@@ -448,8 +462,12 @@ import UserNotifications
                 return
             }
             changeDestination()
+            let cmdWord = input.split(maxSplits: 1, whereSeparator: \.isWhitespace).first.map { String($0).lowercased() } ?? ""
+            let isGatewayCommand = ["/rename", "/model", "/effort", "/configure"].contains(cmdWord)
+            let profileToSend: String? = (row.provider == .local && !isGatewayCommand) ? localProfile.rawValue : nil
             let request = Submission(id: UUID().uuidString.lowercased(), persona: row.persona,
-                                     text: input, fast: turbo && !input.hasPrefix("/"), conversation: row.id)
+                                     text: input, fast: turbo && !input.hasPrefix("/"),
+                                     conversation: row.id, profile: profileToSend)
             await transmit(request, using: JarvisClient(connection: connection))
             return
         }
@@ -458,28 +476,81 @@ import UserNotifications
         sending = true
         defer { sending = false }
         message = nil
+        instantReply = nil
+        lastRouteLabel = nil
         let withoutGreeting = ParsedSpeech.parse(input, persona: persona, alias: alias, names: names)
         let client = JarvisClient(connection: connection)
         do {
-            let plan = try await client.resolve(parsed.text, focus: inThread ? active?.id : nil,
+            let plan: RoutePlan
+            if clarificationReply != nil {
+                plan = try await client.resolve(parsed.text, focus: inThread ? active?.id : nil,
                                                 aliases: names, language: language, speak: !inThread,
                                                 createInRepo: !repositories.isEmpty)
+            } else {
+                do {
+                    plan = try await client.orchestrate(parsed.text, focus: inThread ? active?.id : nil,
+                                                        aliases: names, language: language, speak: !inThread,
+                                                        createInRepo: !repositories.isEmpty)
+                } catch let err as JarvisError where err.message == "Endpoint unavailable." {
+                    plan = try await client.resolve(parsed.text, focus: inThread ? active?.id : nil,
+                                                    aliases: names, language: language, speak: !inThread,
+                                                    createInRepo: !repositories.isEmpty)
+                }
+            }
             if clarificationReply != nil && plan.action != .new && plan.action != .report
                 && plan.instruction?.hasPrefix("/configure ") != true {
                 message = "Say the conversation name or ask for a new conversation."
                 return
             }
             choice = nil
+            lastRouteLabel = plan.routeLabel
             draft = input
             draftText = plan.instruction ?? (withoutGreeting.text.isEmpty ? language.greeting : withoutGreeting.text)
             draftFast = parsed.fast || turbo
+            draftLocalProfile = plan.localProfile
             switch plan.action {
             case .report:
                 draft = ""
                 if let summary = plan.prompt {
-                    message = summary
+                    if plan.sierraGuard == true || plan.routeLabel != nil {
+                        instantReply = InstantReply(question: input, answer: summary,
+                                                    routeLabel: plan.routeLabel, latencyMs: nil, isSystem: true)
+                    } else {
+                        message = summary
+                    }
                     report(summary)
                 }
+            case .fastAnswer:
+                draft = ""
+                let answer = plan.answer ?? plan.prompt ?? ""
+                if !answer.isEmpty {
+                    instantReply = InstantReply(question: input, answer: answer,
+                                                routeLabel: plan.routeLabel ?? "Capa 1 · 0 cuota · 0 VRAM",
+                                                latencyMs: plan.latencyMs, isSystem: false)
+                    report(answer)
+                }
+            case .systemAction:
+                draft = ""
+                let answer = plan.answer ?? plan.prompt ?? ""
+                if !answer.isEmpty {
+                    instantReply = InstantReply(question: input, answer: answer,
+                                                routeLabel: plan.routeLabel ?? "Sistema · 0 cuota",
+                                                latencyMs: nil, isSystem: true)
+                    report(answer)
+                }
+                if plan.systemAction == "vram_mode" || plan.systemAction == "vram_unload" || plan.systemAction == "quotas" {
+                    Task { await self.refreshQuotas() }
+                }
+            case .localStudio:
+                let targetPersona = plan.persona ?? .jarvis
+                let title = plan.title ?? String(input.prefix(56))
+                let row = try await client.create(id: UUID().uuidString.lowercased(), persona: targetPersona,
+                                                  title: title, provider: .local,
+                                                  repository: plan.repository, model: plan.localMode, effort: nil)
+                draftText = plan.instruction ?? input
+                draftFast = false
+                draftLocalProfile = plan.localProfile ?? localProfile.rawValue
+                offer(row)
             case .open:
                 draft = ""
                 if let row = plan.conversation {
@@ -537,9 +608,11 @@ import UserNotifications
         proposed = nil
         proposedText = ""
         proposalProgress = 0
+        let profileToSend: String? = row.provider == .local ? (draftLocalProfile ?? localProfile.rawValue) : nil
+        draftLocalProfile = nil
         select(row)
         let request = Submission(id: UUID().uuidString.lowercased(), persona: row.persona,
-                                 text: draftText, fast: draftFast, conversation: row.id)
+                                 text: draftText, fast: draftFast, conversation: row.id, profile: profileToSend)
         Task { await transmit(request, using: JarvisClient(connection: connection)) }
     }
 
@@ -564,9 +637,11 @@ import UserNotifications
             proposed = nil
             proposedText = ""
             proposalProgress = 0
+            let profileToSend: String? = row.provider == .local ? (draftLocalProfile ?? localProfile.rawValue) : nil
+            draftLocalProfile = nil
             select(row)
             let request = Submission(id: UUID().uuidString.lowercased(), persona: row.persona,
-                                     text: draftText, fast: draftFast, conversation: row.id)
+                                     text: draftText, fast: draftFast, conversation: row.id, profile: profileToSend)
             await transmit(request, using: JarvisClient(connection: connection))
         }
     }
@@ -576,7 +651,9 @@ import UserNotifications
         proposed = nil
         proposedText = ""
         proposalProgress = 0
+        draftLocalProfile = nil
         choice = nil
+        instantReply = nil
     }
 
     func correctByVoice(_ row: Conversation, language: DictationLanguage) {

@@ -429,9 +429,15 @@ struct VoiceCommandsSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Zero-token status & navigation") {
-                    commandRow("“What is running?” / “¿Qué tengo corriendo?”", "Checks active jobs & unread replies locally.")
-                    commandRow("“Hello Dalio” / “Hola Roberto”", "Browse conversations for that workspace.")
+                Section("Zero-quota & instant local brain") {
+                    commandRow("“¿Qué tengo corriendo?” / “What is running?”", "Checks active jobs & unread replies locally.")
+                    commandRow("“¿Cuánta VRAM queda?” / “¿Cómo va DeepSeek?”", "Reads live RTX 5070 Ti VRAM and local download status.")
+                    commandRow("“Recuerda que prefiero…” / “¿Qué recuerdas de mí?”", "Saves or reads persistent M.A.T.T. memory notes.")
+                    commandRow("“Crea un anuncio vertical para BuildApp”", "Launches Local Studio Cine + /buildapp-marketing at 0 cloud quota.")
+                }
+                .listRowBackground(Desk.surface)
+                Section("Workspaces & navigation") {
+                    commandRow("“Hola BuildApp” / “Hola Trading” / “Hola RaS”", "Browse conversations for that workspace (legacy names still work).")
                     commandRow("“Pick up where we left off in AMT 2”", "Opens that thread without sending a turn.")
                     commandRow("“Notify me when AMT 2 is done”", "Sends an Apple push alert on completion.")
                 }
@@ -444,8 +450,9 @@ struct VoiceCommandsSheet: View {
                 .listRowBackground(Desk.surface)
                 Section("Slash commands inside a thread") {
                     commandRow("/rename <title>", "Renames the thread in M.A.T.T. (and Codex).")
-                    commandRow("/model [model-id]", "Inspects last model or sets override.")
-                    commandRow("/effort <low|medium|high|xhigh|auto>", "Sets reasoning effort override.")
+                    commandRow("/model [model-id]", "Inspects last model or sets specialist / model override.")
+                    commandRow("/effort <low|medium|high|xhigh|auto>", "Sets reasoning effort override for cloud threads.")
+                    commandRow("/<skill> <prompt>", "Runs a synced guide (e.g. /buildapp-marketing) inside Local AI threads.")
                 }
                 .listRowBackground(Desk.surface)
             }
