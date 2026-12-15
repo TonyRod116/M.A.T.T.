@@ -1,7 +1,7 @@
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 const HUD_LOGICAL_W: f64 = 460.0;
-const HUD_LOGICAL_H: f64 = 480.0;
+const HUD_LOGICAL_H: f64 = 540.0;
 
 /// Apply native Windows 11 dark Acrylic glass translucency to the frameless Cockpit window.
 pub fn apply_cockpit_vibrancy(window: &WebviewWindow) {

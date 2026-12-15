@@ -667,16 +667,35 @@ kbd {
   color: var(--muted);
 }
 
+.visor-home.has-choices {
+  justify-content: flex-start;
+  gap: 14px;
+  padding-top: 20px;
+}
+.visor-home.has-choices .optical-core {
+  width: 116px;
+  height: 116px;
+  flex: 0 0 116px;
+}
 .visor-choices {
   width: 100%;
-  max-width: 520px;
+  max-width: 560px;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: min(340px, 48vh);
+  overflow-y: auto;
+  padding-right: 4px;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(103, 227, 244, 0.35) transparent;
 }
 
 .choice-row {
   width: 100%;
+  flex-shrink: 0;
+  min-height: 42px;
   display: flex;
   align-items: center;
   justify-content: space-between;

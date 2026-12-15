@@ -670,29 +670,36 @@
 
   function renderVisorChoices(choices, instruction) {
     const box = $("visorChoices");
+    const home = $("visorHome");
     if (!box) return;
     box.innerHTML = "";
     if (!Array.isArray(choices) || !choices.length) {
       box.classList.add("hidden");
+      if (home) home.classList.remove("has-choices");
       return;
     }
-    for (const row of choices.slice(0, 5)) {
+    const items = choices.slice(0, 12);
+    for (let i = 0; i < items.length; i++) {
+      const row = items[i];
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "choice-row";
       const sp = spaceLabel(row.persona, row.provider);
       const pr = PROVIDER_LABEL[row.provider] || row.provider;
       const tag = pr === sp ? sp : `${sp} · ${pr}`;
-      btn.innerHTML = `<span>${escapeHtml(row.title)}</span><small>${escapeHtml(tag)}</small>`;
+      btn.innerHTML = `<span>${i + 1}. ${escapeHtml(row.title)}</span><small>${escapeHtml(tag)}</small>`;
       btn.addEventListener("click", async () => {
         box.classList.add("hidden");
         box.innerHTML = "";
+        if (home) home.classList.remove("has-choices");
         await openThread(row.id);
         if (instruction) await handleSend(instruction);
       });
       box.appendChild(btn);
     }
+    box.scrollTop = 0;
     box.classList.remove("hidden");
+    if (home) home.classList.add("has-choices");
   }
 
   function scheduleBackchannel({ text, persona, action_hint, delayMs = 0 }) {

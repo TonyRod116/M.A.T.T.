@@ -28,7 +28,7 @@
         "title": "M.A.T.T. Visor",
         "url": "overlay.html",
         "width": 460,
-        "height": 480,
+        "height": 540,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,

@@ -25,22 +25,28 @@
 
   function renderChoices(choices) {
     const box = $("hudChoices");
+    const root = $("hudFloat");
     box.innerHTML = "";
     if (!Array.isArray(choices) || !choices.length) {
       box.classList.add("hidden");
+      if (root) root.classList.remove("has-choices");
       return;
     }
-    for (const row of choices.slice(0, 4)) {
+    const items = choices.slice(0, 12);
+    for (let i = 0; i < items.length; i++) {
+      const row = items[i];
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "hud-choice-btn";
       const sp = row.provider === "local" ? "Local" : (SPACE_LABEL[row.persona] || "M.A.T.T.");
       const pr = PROVIDER_LABEL[row.provider] || row.provider || "";
-      btn.innerHTML = `<span>${escapeHtml(row.title)}</span><small>${escapeHtml(sp === pr ? sp : `${sp} · ${pr}`)}</small>`;
+      btn.innerHTML = `<span class="hud-choice-left"><span class="hud-choice-idx">${i + 1}</span><span class="hud-choice-title">${escapeHtml(row.title)}</span></span><small>${escapeHtml(sp === pr ? sp : `${sp} · ${pr}`)}</small>`;
       btn.addEventListener("click", () => invoke("open_cockpit_cmd", { threadId: row.id }));
       box.appendChild(btn);
     }
+    box.scrollTop = 0;
     box.classList.remove("hidden");
+    if (root) root.classList.add("has-choices");
   }
 
   function drawCore(ts) {

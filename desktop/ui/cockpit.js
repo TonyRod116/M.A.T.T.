@@ -171,18 +171,22 @@
 
   function renderVisorChoices(choices, instruction) {
     const box = $("visorChoices");
+    const home = $("visorHome");
     box.innerHTML = "";
     if (!Array.isArray(choices) || !choices.length) {
       box.classList.add("hidden");
+      if (home) home.classList.remove("has-choices");
       return;
     }
-    for (const row of choices.slice(0, 5)) {
+    const items = choices.slice(0, 12);
+    for (let i = 0; i < items.length; i++) {
+      const row = items[i];
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "choice-row";
       const sp = spaceLabel(row.persona, row.provider);
       const pr = PROVIDER_LABEL[row.provider] || row.provider;
-      btn.innerHTML = `<span>${escapeHtml(row.title)}</span><small>${escapeHtml(pr === sp ? sp : `${sp} · ${pr}`)}</small>`;
+      btn.innerHTML = `<span class="hud-choice-left"><span class="hud-choice-idx">${i + 1}</span><span class="hud-choice-title">${escapeHtml(row.title)}</span></span><small>${escapeHtml(pr === sp ? sp : `${sp} · ${pr}`)}</small>`;
       btn.addEventListener("click", async () => {
         renderVisorChoices([]);
         await openThread(row.id);
@@ -190,7 +194,9 @@
       });
       box.appendChild(btn);
     }
+    box.scrollTop = 0;
     box.classList.remove("hidden");
+    if (home) home.classList.add("has-choices");
   }
 
   function updateLocalProfileVisibility() {
