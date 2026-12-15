@@ -881,11 +881,19 @@ class Gateway:
                 self._finish_job(ident, conv_id, "completed", completion=Completion(answer, usage=0))
                 return
             if text.startswith("/"):
-                if cwd is None:
-                    raise AgentUnavailable("This project is unavailable on the paired computer.")
-                answer = self.conversation_command(conversation, text)
-                self._finish_job(ident, conv_id, "completed", completion=Completion(answer, usage=0))
-                return
+                cmd_word = text.split(maxsplit=1)[0].lower()
+                dest_row = self.store.conversation(conversation) if conversation else None
+                is_local_skill = (
+                    dest_row is not None
+                    and dest_row.get("provider") == "local"
+                    and cmd_word not in ("/rename", "/model", "/effort", "/configure")
+                )
+                if not is_local_skill:
+                    if cwd is None:
+                        raise AgentUnavailable("This project is unavailable on the paired computer.")
+                    answer = self.conversation_command(conversation, text)
+                    self._finish_job(ident, conv_id, "completed", completion=Completion(answer, usage=0))
+                    return
             health_en = {"hello", "hi", "are you there", "are you working", "are you connected", "who are you", "what can you do"}
             usage_en = {"usage", "quota", "how much usage is left", "how much quota is left"}
             status_en = {"task status", "request status", "what tasks are pending", "how are my requests going"}
@@ -1030,10 +1038,26 @@ class Gateway:
                         except OSError:
                             pass
                 answer = local_reply.answer or "(Completed with media output.)"
+                if local_reply.incomplete or local_reply.warnings:
+                    warn_summary = "; ".join(local_reply.warnings[:3]) or "Resultado parcial en entrega local"
+                    self.incidents.record(
+                        "local_bridge",
+                        f"resultado_parcial ({local_reply.model})",
+                        warn_summary,
+                        severity="warn",
+                    )
                 if local_reply.media:
                     links = "\n".join(f"- [{item}](/v1/local/file/{item})" for item in local_reply.media)
                     answer = f"{answer}\n\nGenerated files:\n{links}"
+                if local_reply.audit and not (answer.lstrip().startswith(("{", "[")) and answer.rstrip().endswith(("}", "]"))):
+                    audit_lines = "\n".join(f"- {item}" for item in local_reply.audit[:6])
+                    header = "Auditoría local" + (f" ({local_reply.skill_name})" if local_reply.skill_name else "")
+                    answer = f"{answer}\n\n**{header}**\n{audit_lines}"
                 meta_parts = []
+                if local_reply.incomplete:
+                    meta_parts.append("Resultado parcial")
+                if local_reply.skill_name:
+                    meta_parts.append(f"guía {local_reply.skill_name}")
                 if local_reply.profile and local_reply.profile != "smart":
                     meta_parts.append(f"perfil {local_reply.profile}")
                 if local_reply.speed:

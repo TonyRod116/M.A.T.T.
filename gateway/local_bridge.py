@@ -48,6 +48,10 @@ class LocalReply:
     elapsed: float | None = None
     checks: tuple[str, ...] = ()
     profile: str = "smart"
+    audit: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+    incomplete: bool = False
+    skill_name: str = ""
 
 
 def _is_wsl() -> bool:
@@ -295,10 +299,10 @@ class LocalAIBridge:
             return False
 
     def run_chat(self, prompt: str, *, chat_id: str, mode: str = "auto", profile: str = "smart",
-                 project: str = "", project_name: str = "", file_path: Path | None = None,
-                 file_bytes: bytes | None = None, file_name: str | None = None,
-                 on_progress=None, on_job_id=None, cancel_event=None,
-                 poll_interval: float = 1.0, timeout: float = 600.0) -> LocalReply:
+                 project: str = "", project_name: str = "", skill: str = "",
+                 file_path: Path | None = None, file_bytes: bytes | None = None,
+                 file_name: str | None = None, on_progress=None, on_job_id=None,
+                 cancel_event=None, poll_interval: float = 1.0, timeout: float = 600.0) -> LocalReply:
         clean_mode = (mode or "auto").strip().lower()
         if clean_mode not in VALID_MODES:
             raise LocalBridgeError(f"Unsupported local mode: {clean_mode}")
@@ -341,6 +345,8 @@ class LocalAIBridge:
             fields["project"] = str(project)[:100]
         if project_name:
             fields["projectName"] = str(project_name)[:100]
+        if skill:
+            fields["skill"] = str(skill)[:100]
 
         raw_job = self._http_post_form(
             "/chat",
@@ -393,6 +399,12 @@ class LocalAIBridge:
                             media.append(item)
                 checks_raw = state.get("checks")
                 checks = tuple(str(c) for c in checks_raw) if isinstance(checks_raw, list) else ()
+                audit_raw = state.get("audit")
+                audit = tuple(str(a) for a in audit_raw) if isinstance(audit_raw, list) else ()
+                warnings_raw = state.get("warnings")
+                warnings = tuple(str(w) for w in warnings_raw) if isinstance(warnings_raw, list) else ()
+                incomplete = bool(state.get("incomplete")) or state.get("status") == "Resultado parcial"
+                skill_name = str(state.get("skill_name") or "")
                 speed = state.get("speed")
                 elapsed = state.get("elapsed")
                 return LocalReply(
@@ -405,6 +417,10 @@ class LocalAIBridge:
                     elapsed=round(float(elapsed), 1) if isinstance(elapsed, (int, float)) else None,
                     checks=checks,
                     profile=str(state.get("profile") or clean_profile),
+                    audit=audit,
+                    warnings=warnings,
+                    incomplete=incomplete,
+                    skill_name=skill_name,
                 )
             time.sleep(poll_interval)
         self.cancel_job(job_id)

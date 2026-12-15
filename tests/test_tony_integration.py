@@ -62,6 +62,10 @@ class TonyBridgeV2Tests(unittest.TestCase):
                         "speed": 52.4,
                         "elapsed": 6.1,
                         "checks": ["OK · sintaxis Python"],
+                        "audit": ["Auditor mini · cumple · Formato — JSON y código validados"],
+                        "warnings": ["Revisión incompleta. Se conserva el borrador."],
+                        "incomplete": True,
+                        "skill_name": "buildapp-marketing",
                         "answer": "Implementación revisada en modo profundo.",
                         "events": [[0.5, "Planificando · Qwen4"], [2.2, "Revisión crítica · Qwen4"]],
                     }
@@ -136,6 +140,10 @@ class TonyBridgeV2Tests(unittest.TestCase):
                 self.assertEqual(reply.plan, ("arq", "codigo"))
                 self.assertEqual(reply.speed, 52.4)
                 self.assertIn("OK · sintaxis Python", reply.checks)
+                self.assertTrue(reply.incomplete)
+                self.assertEqual(reply.skill_name, "buildapp-marketing")
+                self.assertTrue(any("Auditor mini" in a for a in reply.audit))
+                self.assertTrue(any("Revisión incompleta" in w for w in reply.warnings))
                 self.assertTrue(any("arq → codigo" in p for p in progress))
                 self.assertIn('name="profile"\r\n\r\ndeep', seen["chat_bodies"][0])
                 self.assertIn('filename="informe.pdf"', seen["chat_bodies"][0])
@@ -302,6 +310,21 @@ class MemoryIncidentsDocumentsTests(unittest.TestCase):
                 self.assertEqual(loc["local_profile"], "deep")
                 self.assertIn("Profundo", loc["route_label"])
 
+                # 4b. Voice BuildApp vertical ad shortcut -> injects /buildapp-marketing + routes to Cine/HyperFrames
+                code, raw = req_json("POST", "/v1/orchestrate", {"text": "Crea un anuncio vertical de 20 segundos para BuildApp con locución"})
+                self.assertEqual(code, 200)
+                ad = json.loads(raw)
+                self.assertEqual(ad["action"], "local_studio")
+                self.assertEqual(ad["local_mode"], "hyperframes")
+                self.assertEqual(ad["skill"], "buildapp-marketing")
+                self.assertTrue(ad["instruction"].startswith("/buildapp-marketing "))
+                self.assertIn("BuildApp Marketing", ad["route_label"])
+
+                # 4c. Negative guard: bug mentioning "anuncio" in BuildApp stays in BuildApp code!
+                code, raw = req_json("POST", "/v1/orchestrate", {"text": "Revisa el bug del anuncio en BuildApp"})
+                self.assertEqual(code, 200)
+                self.assertNotEqual(json.loads(raw)["action"], "local_studio")
+
                 # 5. Voice export active thread to PDF & fetch exported binary
                 code, raw = req_json("POST", "/v1/orchestrate", {"text": "Expórtame esto a PDF", "focus": cid})
                 self.assertEqual(code, 200)
@@ -340,6 +363,40 @@ class MemoryIncidentsDocumentsTests(unittest.TestCase):
                 self.assertEqual(code, 200)
                 code, raw = req_json("GET", "/v1/incidents")
                 self.assertEqual(len(json.loads(raw)["incidents"]), 0)
+
+                # 8. Local job with Resultado parcial records warn incident + appends Auditoría local
+                from gateway.local_bridge import LocalReply
+                class AuditStubBridge(StubBridge):
+                    def run_chat(self, *_a, **_kw):
+                        return LocalReply(
+                            answer="**Resultado parcial**\n\n• Movimiento mínimo\n\nMontaje listo.",
+                            model="hyperframes",
+                            media=("ad-demo.mp4",),
+                            audit=("Plano 1 · cumple · Escena — Encuadre correcto",),
+                            warnings=("Más de dos tercios de las muestras tienen movimiento mínimo.",),
+                            incomplete=True,
+                            skill_name="buildapp-marketing",
+                        )
+
+                gw.local_bridge = AuditStubBridge()
+                loc_cid = str(uuid.uuid4())
+                gw.create_conversation({"id": loc_cid, "persona": "jarvis", "provider": "local", "model": "hyperframes", "title": "Anuncio BuildApp"})
+                loc_jid = str(uuid.uuid4())
+                gw.submit({"id": loc_jid, "persona": "jarvis", "text": "/buildapp-marketing crea anuncio", "fast": False, "conversation": loc_cid})
+                for _ in range(40):
+                    row = gw.store.get(loc_jid)
+                    if row and row["status"] == "completed":
+                        break
+                    time.sleep(0.05)
+                row = gw.store.get(loc_jid)
+                self.assertEqual(row["status"], "completed")
+                self.assertIn("Auditoría local (buildapp-marketing)", row["answer"])
+                self.assertIn("Plano 1 · cumple", row["answer"])
+                self.assertIn("Resultado parcial", row["route_reason"] or "")
+                inc_after = gw.list_incidents()["incidents"]
+                self.assertEqual(len(inc_after), 1)
+                self.assertEqual(inc_after[0]["severity"], "warn")
+                self.assertIn("movimiento mínimo", inc_after[0]["detail"])
             finally:
                 srv.shutdown()
                 srv.server_close()

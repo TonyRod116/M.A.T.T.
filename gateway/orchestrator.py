@@ -349,7 +349,11 @@ def _detect_local_studio_mode(norm: str) -> str | None:
     explicit_local = bool(EXPLICIT_LOCAL_RE.search(norm))
     has_create = bool(CREATE_VERB_RE.search(norm))
 
-    if re.search(r"\bhyperframes\b", norm) or (has_create and re.search(r"\b(?:montaje|presentacion animada|reel animado|video promo)\b", norm)):
+    if re.search(r"\bhyperframes\b", norm) or (
+        has_create
+        and not (has_code_signal and not explicit_local)
+        and re.search(r"\b(?:montaje|presentacion animada|reel(?: animado)?|video promo|anuncio|spot|publicidad|cortometraje)\b", norm)
+    ):
         return "hyperframes"
     if re.search(r"\bltx\b", norm):
         return "ltx"
@@ -634,10 +638,20 @@ def _build_local_studio_plan(gateway, text: str, local_mode: str, language: str,
             "route_label": f"Protección Sierra · {spec_label}",
             "route_level": route_level,
         }
+    norm_text = normalize(text)
+    is_ad_request = clean_mode == "hyperframes" and bool(
+        re.search(r"\b(?:anuncio|spot|reel|publicidad|video promo)\b", norm_text)
+    )
+    auto_skill = ""
+    instruction = text
+    if is_ad_request and ("buildapp" in norm_text or "build app" in norm_text) and not re.match(r"^\s*[/\$]", text):
+        auto_skill = "buildapp-marketing"
+        instruction = f"/buildapp-marketing {text}"
+    display_spec = f"Cine + BuildApp Marketing" if auto_skill else spec_label
     prompt = (
-        f"Running {spec_label}{prof_suffix} locally at zero cloud quota, Tony."
+        f"Running {display_spec}{prof_suffix} locally at zero cloud quota, Tony."
         if en else
-        f"Lanzando {spec_label}{prof_suffix} en local sin gastar cuota, Tony."
+        f"Lanzando {display_spec}{prof_suffix} en local sin gastar cuota, Tony."
     )
     return {
         "action": "local_studio",
@@ -645,12 +659,13 @@ def _build_local_studio_plan(gateway, text: str, local_mode: str, language: str,
         "provider": "local",
         "local_mode": clean_mode,
         "local_profile": clean_profile,
-        "specialist": spec_label,
-        "instruction": text,
-        "title": f"{spec_label}: {text[:56]}",
+        "specialist": display_spec,
+        "skill": auto_skill,
+        "instruction": instruction,
+        "title": f"{display_spec}: {text[:56]}",
         "ui_action": "studio",
         "prompt": prompt,
-        "route_label": f"Local · {spec_label}{prof_suffix} · 0 cuota",
+        "route_label": f"Local · {display_spec}{prof_suffix} · 0 cuota",
         "route_level": route_level,
     }
 
