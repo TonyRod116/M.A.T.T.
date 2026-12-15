@@ -12,7 +12,8 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from .config import PERSONAS
-from .local_bridge import SAFE_MEDIA_NAME
+from .documents import SAFE_EXPORT_NAME
+from .local_bridge import MAX_ATTACH_BYTES, SAFE_MEDIA_NAME
 from .quotas import ANTIGRAVITY_MODELS, CLAUDE_MODELS, LOCAL_MODELS, MODELS
 from .store import InvalidRequest
 from .whisper import MAX_WAV_BYTES, VoiceError
@@ -160,7 +161,11 @@ def handler(gateway, token):
                 else:
                     self.reply(404, {"error": "Not found."}, started=started)
                 return
-            allow_q = route_path in ("/v1/events",) or route_path.startswith("/v1/local/file/")
+            allow_q = (
+                route_path in ("/v1/events",)
+                or route_path.startswith("/v1/local/file/")
+                or route_path.startswith("/v1/exports/")
+            )
             if not self.authenticated(allow_query_token=allow_q):
                 return
             stt = gateway.stt_info()
@@ -172,6 +177,11 @@ def handler(gateway, token):
                 self.reply(200, gateway.diagnostics(), started=started)
             elif route_path == "/v1/system":
                 self.reply(200, gateway.system_info(), started=started)
+            elif route_path == "/v1/memory":
+                scope = (query.get("scope") or [""])[0] or None
+                self.reply(200, gateway.list_memory(scope=scope), started=started)
+            elif route_path == "/v1/incidents":
+                self.reply(200, gateway.list_incidents(), started=started)
             elif route_path == "/v1/status":
                 self.reply(200, {
                     "quotas": gateway.quotas(),
@@ -239,6 +249,23 @@ def handler(gateway, token):
                     self.reply(404, {"error": "File unavailable."}, started=started)
                     return
                 mime = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
+                self.serve_asset(candidate, mime)
+            elif route_path.startswith("/v1/exports/"):
+                name = route_path[len("/v1/exports/"):]
+                exports_dir = gateway.exports_dir
+                if not SAFE_EXPORT_NAME.fullmatch(name):
+                    self.reply(404, {"error": "Export unavailable."}, started=started)
+                    return
+                candidate = (exports_dir / name).resolve()
+                if candidate.parent != exports_dir.resolve() or not candidate.is_file():
+                    self.reply(404, {"error": "Export unavailable."}, started=started)
+                    return
+                mime = {
+                    ".pdf": "application/pdf",
+                    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                }.get(candidate.suffix.lower(), "application/octet-stream")
                 self.serve_asset(candidate, mime)
             elif route_path.startswith("/v1/history/") and route_path[12:] in PERSONAS:
                 self.reply(200, {"jobs": gateway.store.recent(route_path[12:])}, started=started)
@@ -323,6 +350,9 @@ def handler(gateway, token):
             if self.path == "/v1/voice/unload":
                 self.reply(200, gateway.unload_voice(), started=started)
                 return
+            if self.path == "/v1/local/attach":
+                self.attach_local_file(started)
+                return
             if re.fullmatch(r"/v1/jobs/[a-f0-9-]{36}/cancel", self.path):
                 ident = self.path.split("/")[3]
                 job = gateway.cancel(ident)
@@ -340,6 +370,10 @@ def handler(gateway, token):
                        "/v1/orchestrate": (200, gateway.orchestrate),
                        "/v1/fast/backchannel": (200, gateway.fast_backchannel),
                        "/v1/fast/chat": (200, gateway.fast_chat),
+                       "/v1/memory": (200, gateway.save_memory),
+                       "/v1/memory/delete": (200, gateway.delete_memory),
+                       "/v1/incidents/clear": (200, gateway.clear_incidents),
+                       "/v1/documents/export": (200, gateway.export_document),
                        "/v1/vram/mode": (200, lambda payload: gateway.set_vram_mode(payload.get("mode")))}
             if self.path not in actions:
                 self.reply(404, {"error": "Endpoint unavailable."}, started=started)
@@ -371,6 +405,7 @@ def handler(gateway, token):
                 self.reply(200, gateway.whisper.transcribe(data), started=started)
             except VoiceError as error:
                 if error.status >= 500:
+                    gateway.incidents.record("stt", "transcribe", error)
                     logger.warning("PC dictation failed: HTTP %s after %.1f s. %s",
                                    error.status, time.monotonic() - started, error)
                 self.reply(error.status, {"error": str(error)}, started=started)
@@ -397,8 +432,25 @@ def handler(gateway, token):
                 wav_data = gateway.tts.synthesize(value["text"], persona=persona, language=language, speed=speed)
                 self.reply_audio(wav_data, started=started)
             except VoiceError as error:
+                if error.status >= 500:
+                    gateway.incidents.record("tts", "speak", error)
                 self.reply(error.status, {"error": str(error)}, started=started)
             except (ValueError, TimeoutError):
                 self.reply(400, {"error": "Invalid speech request."}, started=started)
+
+        def attach_local_file(self, started):
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 1 <= length <= MAX_ATTACH_BYTES:
+                    raise InvalidRequest("Attachment must be between 1 byte and 25 MB.")
+                filename = self.headers.get("X-Filename") or "archivo.bin"
+                data = self.rfile.read(length)
+                if len(data) != length:
+                    raise InvalidRequest("Attachment upload was incomplete.")
+                self.reply(200, gateway.save_local_attachment(filename, data), started=started)
+            except InvalidRequest as error:
+                self.reply(400, {"error": str(error)}, started=started)
+            except (ValueError, TimeoutError):
+                self.reply(400, {"error": "Invalid attachment upload."}, started=started)
 
     return Handler

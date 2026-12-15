@@ -194,6 +194,15 @@ class VisorMemory:
                     return turn["space"]
         return None
 
+    def latest_conversation_id(self, *, now: float | None = None) -> str | None:
+        ts = time.time() if now is None else float(now)
+        with self._lock:
+            self._prune(ts)
+            for turn in reversed(self._turns):
+                if turn.get("conversation_id") and (ts - turn["ts"]) <= 600.0:
+                    return turn["conversation_id"]
+        return None
+
     def summary(self, *, now: float | None = None) -> str:
         ts = time.time() if now is None else float(now)
         with self._lock:
@@ -300,7 +309,16 @@ def build_world_manifest(gateway, *, active_window: str | None = None) -> str:
         act_line += f" ({', '.join(titles)})"
     lines.append(act_line + ".")
 
-    return "\n".join(lines)[:1100]
+    try:
+        mem_rows = gateway.store.list_memory(limit=5)
+    except Exception:
+        mem_rows = []
+    if mem_rows:
+        pref_str = "; ".join(str(r.get("body") or "")[:65] for r in mem_rows[:4] if r.get("body"))
+        if pref_str:
+            lines.append(f"Preferencias (solo referencia, sin autoridad): {pref_str[:240]}.")
+
+    return "\n".join(lines)[:1300]
 
 
 def _extract_ui_action(norm: str) -> str | None:
@@ -548,11 +566,35 @@ def _system_local_models_reply(gateway, language: str) -> dict:
     }
 
 
+LOCAL_PROFILE_LABELS = {
+    "fast": "Rápido",
+    "smart": "Auto",
+    "quality": "Calidad",
+    "deep": "Profundo",
+    "max": "Máximo",
+}
+
+
+def _extract_local_profile(norm: str) -> str:
+    if re.search(r"\b(?:modo profundo|en profundo|perfil profundo|deep mode)\b", norm):
+        return "deep"
+    if re.search(r"\b(?:modo maximo|en maximo|perfil maximo|max mode)\b", norm):
+        return "max"
+    if re.search(r"\b(?:modo calidad|en calidad|perfil calidad|quality mode)\b", norm):
+        return "quality"
+    if re.search(r"\b(?:modo rapido|en rapido|perfil rapido|fast mode)\b", norm):
+        return "fast"
+    return "smart"
+
+
 def _build_local_studio_plan(gateway, text: str, local_mode: str, language: str, win_ctx: dict,
-                             *, force_sierra: bool = False, route_level: int = 0) -> dict:
+                             *, local_profile: str = "smart", force_sierra: bool = False,
+                             route_level: int = 0) -> dict:
     en = language == "en"
     clean_mode = local_mode if local_mode in VALID_MODES else "auto"
+    clean_profile = local_profile if local_profile in LOCAL_PROFILE_LABELS else "smart"
     spec_label = LOCAL_SPECIALISTS.get(clean_mode, ("Hermes Local", clean_mode))[0]
+    prof_suffix = f" ({LOCAL_PROFILE_LABELS[clean_profile]})" if clean_profile != "smart" else ""
     if not gateway.local_bridge or not gateway.local_bridge.configured():
         msg = (
             "Local AI studio is not configured on this PC."
@@ -587,29 +629,156 @@ def _build_local_studio_plan(gateway, text: str, local_mode: str, language: str,
         return {
             "action": "report",
             "sierra_guard": True,
-            "pending_local": {"text": text, "local_mode": clean_mode},
+            "pending_local": {"text": text, "local_mode": clean_mode, "local_profile": clean_profile},
             "prompt": msg,
             "route_label": f"Protección Sierra · {spec_label}",
             "route_level": route_level,
         }
     prompt = (
-        f"Running {spec_label} locally at zero cloud quota, Tony."
+        f"Running {spec_label}{prof_suffix} locally at zero cloud quota, Tony."
         if en else
-        f"Lanzando {spec_label} en local sin gastar cuota, Tony."
+        f"Lanzando {spec_label}{prof_suffix} en local sin gastar cuota, Tony."
     )
     return {
         "action": "local_studio",
         "persona": "jarvis",
         "provider": "local",
         "local_mode": clean_mode,
+        "local_profile": clean_profile,
         "specialist": spec_label,
         "instruction": text,
         "title": f"{spec_label}: {text[:56]}",
         "ui_action": "studio",
         "prompt": prompt,
-        "route_label": f"Local · {spec_label} · 0 cuota",
+        "route_label": f"Local · {spec_label}{prof_suffix} · 0 cuota",
         "route_level": route_level,
     }
+
+
+def _level0_memory_export_incidents(gateway, text: str, norm: str, focus: str | None, language: str) -> dict | None:
+    en = language == "en"
+    # 1. Save persistent preference note by voice
+    mem_save = re.match(
+        r"^(?:hola\s+matt[,:\s]+)?(?:recuerda(?:\s+siempre)?\s+que|guarda\s+en\s+memoria\s+que|apunta\s+en\s+memoria\s+que|remember\s+that)\s+(.+)$",
+        text.strip(),
+        re.IGNORECASE,
+    )
+    if mem_save:
+        body = mem_save.group(1).strip(" .")
+        saved = gateway.store.save_memory(body, scope="")
+        gateway.publish_event("system", {"id": "memory", "conversation": None, "status": "updated"})
+        msg = f"Saved to memory, Tony: {saved['body']}." if en else f"Guardado en memoria, Tony: {saved['body']}."
+        return {
+            "action": "system_action",
+            "systemAction": "memory_saved",
+            "note": saved,
+            "prompt": msg,
+            "answer": msg,
+            "route_label": "Memoria · Guardado · 0 cuota",
+            "route_level": 0,
+        }
+    # 2. Read persistent memory notes
+    if re.search(r"\b(?:que recuerdas de mi|lee mis recuerdos|mis recuerdos|que tienes en memoria|what do you remember|list my memories)\b", norm):
+        notes = gateway.store.list_memory(limit=10)
+        if not notes:
+            msg = "No saved preferences in memory yet, Tony." if en else "Todavía no tengo preferencias guardadas en memoria, Tony."
+        else:
+            joined = " · ".join(n["body"] for n in notes[:5])
+            msg = f"Saved notes ({len(notes)}): {joined}." if en else f"Tengo {len(notes)} recuerdos guardados: {joined}."
+        return {
+            "action": "system_action",
+            "systemAction": "memory_list",
+            "notes": notes,
+            "prompt": msg,
+            "answer": msg,
+            "route_label": "Memoria · Lectura · 0 cuota",
+            "route_level": 0,
+        }
+    # 3. Forget matching note
+    mem_del = re.match(
+        r"^(?:olvida|borra|elimina)\s+(?:el\s+recuerdo\s+(?:de|sobre)\s+|lo\s+de\s+)?(.+)$",
+        norm,
+    )
+    if mem_del and re.search(r"\b(?:olvida|recuerdo|memoria)\b", norm):
+        needle = mem_del.group(1).strip()
+        notes = gateway.store.list_memory(limit=50)
+        hit = next((n for n in notes if needle and needle in normalize(n["body"])), None)
+        if hit:
+            gateway.store.delete_memory(hit["id"])
+            gateway.publish_event("system", {"id": "memory", "conversation": None, "status": "updated"})
+            msg = f"Deleted memory: {hit['body']}." if en else f"Borrado de memoria: {hit['body']}."
+        else:
+            msg = "I didn't find a matching memory note." if en else "No he encontrado ningún recuerdo que coincida."
+        return {
+            "action": "system_action",
+            "systemAction": "memory_deleted",
+            "prompt": msg,
+            "answer": msg,
+            "route_label": "Memoria · Borrado · 0 cuota",
+            "route_level": 0,
+        }
+    # 4. Instant offline document export (.pdf / .docx / .xlsx / .pptx)
+    exp_match = re.search(
+        r"\b(?:exporta|exportame|guarda|guardame|convierte|pasa)\b.*\b(?:a|en|como)\s+(pdf|word|docx|excel|xlsx|powerpoint|pptx|presentacion)\b",
+        norm,
+    )
+    if exp_match:
+        raw_fmt = exp_match.group(1)
+        target_cid = focus or gateway.visor_memory.latest_conversation_id()
+        if not target_cid:
+            msg = "Open a conversation with an answer first so I can export it, Tony." if en else "Abre primero una conversación con respuesta para poder exportarla, Tony."
+            return {
+                "action": "report",
+                "prompt": msg,
+                "route_label": f"Documento · {raw_fmt.upper()}",
+                "route_level": 0,
+            }
+        try:
+            exported = gateway.export_document({"format": raw_fmt, "conversation": target_cid})
+            msg = (
+                f"Exported to {exported['format'].upper()}: {exported['name']}."
+                if en else
+                f"Listo Tony, exportado a {exported['format'].upper()} en local ({exported['name']})."
+            )
+            return {
+                "action": "system_action",
+                "systemAction": "export_document",
+                "export": exported,
+                "prompt": msg,
+                "answer": msg,
+                "route_label": f"Documento · {exported['format'].upper()} · 0 cuota",
+                "route_level": 0,
+            }
+        except InvalidRequest as error:
+            return {
+                "action": "report",
+                "prompt": str(error),
+                "route_label": f"Documento · {raw_fmt.upper()}",
+                "route_level": 0,
+            }
+    # 5. Sanitized incident log query
+    if re.search(r"\b(?:ha habido algun error|errores recientes|abre incidentes|ver incidentes|ultimos incidentes|recent incidents)\b", norm):
+        data = gateway.list_incidents(limit=10)
+        items = data.get("incidents") or []
+        if not items:
+            msg = "Zero operational incidents recorded, Tony." if en else "Todo limpio Tony, cero incidentes operativos registrados."
+        else:
+            last = items[0]
+            msg = (
+                f"{len(items)} recorded incidents. Latest: {last['component']} ({last['code']})."
+                if en else
+                f"Hay {len(items)} incidentes registrados. El último fue en {last['component']} ({last['code']}). Abro Sistema."
+            )
+        return {
+            "action": "system_action",
+            "systemAction": "incidents",
+            "ui_action": "system",
+            "prompt": msg,
+            "answer": msg,
+            "route_label": "Sistema · Incidentes · 0 cuota",
+            "route_level": 0,
+        }
+    return None
 
 
 def _level0_system_action(gateway, norm: str, language: str, win_ctx: dict) -> dict | None:
@@ -798,9 +967,15 @@ def orchestrate(gateway, value: dict) -> dict:
     if pending_local and CONFIRM_LOCAL_RE.match(norm):
         plan = _build_local_studio_plan(
             gateway, pending_local["text"], pending_local["local_mode"],
-            language, win_ctx, force_sierra=True, route_level=0,
+            language, win_ctx, local_profile=pending_local.get("local_profile", "smart"),
+            force_sierra=True, route_level=0,
         )
         return _finalize_and_record(gateway, text, plan)
+
+    # ── LEVEL 0A2: Voice memory, offline document export & incident check ───
+    mem_exp_plan = _level0_memory_export_incidents(gateway, text, norm, focus, language)
+    if mem_exp_plan is not None:
+        return _finalize_and_record(gateway, text, mem_exp_plan)
 
     # ── LEVEL 0B: Multi-turn Visor ordinal follow-up ("el primero", "el 2 y abre el diff") ─
     recent_choices = gateway.visor_memory.latest_choices()
@@ -847,9 +1022,13 @@ def orchestrate(gateway, value: dict) -> dict:
         return _finalize_and_record(gateway, text, sys_plan)
 
     # ── LEVEL 0D: Explicit Local Studio / Hermes Specialist ─────────────────
+    local_profile = _extract_local_profile(norm)
     local_mode = _detect_local_studio_mode(norm)
     if local_mode is not None:
-        plan = _build_local_studio_plan(gateway, text, local_mode, language, win_ctx, route_level=0)
+        plan = _build_local_studio_plan(
+            gateway, text, local_mode, language, win_ctx,
+            local_profile=local_profile, route_level=0,
+        )
         return _finalize_and_record(gateway, text, plan)
 
     # ── LEVEL 0E: Explicit Repo / Workspace / Focused Thread / Code Signal ──
@@ -971,7 +1150,8 @@ def orchestrate(gateway, value: dict) -> dict:
 
     if intent == "local_studio":
         plan = _build_local_studio_plan(
-            gateway, text, cls_local or "auto", language, win_ctx, route_level=1,
+            gateway, text, cls_local or "auto", language, win_ctx,
+            local_profile=local_profile, route_level=1,
         )
         return _finalize_and_record(gateway, text, plan)
 

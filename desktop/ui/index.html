@@ -233,6 +233,10 @@
         </section>
 
         <form class="composer-dock" id="composerForm">
+          <div class="attach-chip hidden" id="attachChip">
+            <span id="attachChipName"></span>
+            <button class="attach-clear" id="attachClearBtn" type="button" aria-label="Quitar adjunto">×</button>
+          </div>
           <div class="composer-shell">
             <button class="composer-mic" id="dockMicBtn" type="button" aria-label="Hablar con M.A.T.T. (Alt+Space)" title="Hablar (Alt+Space)">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -242,9 +246,24 @@
               </svg>
             </button>
 
-            <textarea id="composerInput" rows="1" placeholder="Habla con M.A.T.T. o escribe una orden…" aria-label="Mensaje para M.A.T.T."></textarea>
+            <input type="file" id="attachInput" class="hidden" accept=".pdf,.docx,.xlsx,.zip,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.webp,.mp3,.wav,.m4a,.mp4,.ogg,.flac,.webm">
+            <button class="composer-attach" id="attachBtn" type="button" aria-label="Adjuntar archivo para IA local" title="Adjuntar PDF, Word, Excel, imagen o audio (IA local)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+              </svg>
+            </button>
+
+            <textarea id="composerInput" rows="1" placeholder="Habla, escribe o suelta un archivo…" aria-label="Mensaje para M.A.T.T."></textarea>
 
             <div class="composer-controls">
+              <select id="localProfileSelect" class="profile-select hidden" aria-label="Perfil de calidad local" title="Perfil de calidad de Tony AI local">
+                <option value="fast">Rápido</option>
+                <option value="smart" selected>Auto</option>
+                <option value="quality">Calidad</option>
+                <option value="deep">Profundo</option>
+                <option value="max">Máximo</option>
+              </select>
+
               <label class="mode-switch" title="Respuesta instantánea con Capa 1 en CPU (0 cuota, 0 VRAM)">
                 <input type="checkbox" id="fastModeCheck">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

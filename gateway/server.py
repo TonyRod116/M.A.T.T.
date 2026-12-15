@@ -24,8 +24,16 @@ from .catalog import SESSION_ID, SessionCatalog
 from .codex import AgentUnavailable, Codex, Completion, UnconfirmedTurn
 from .config import GatewayConfig, PERSONAS, Paths, load_config, resolve_paths
 from .conversations import PROVIDER_NAMES, local_suggestion, normalize, resolve, title_for
+from .diagnostics import IncidentTracker
+from .documents import SAFE_EXPORT_NAME, export_document as render_document
 from .http_api import handler
-from .local_bridge import LocalAIBridge, LocalBridgeError
+from .local_bridge import (
+    ALLOWED_ATTACH_EXTS,
+    LocalAIBridge,
+    LocalBridgeError,
+    MAX_ATTACH_BYTES,
+    VALID_PROFILES,
+)
 from .local_fast import LocalFastLLM
 from .orchestrator import VisorMemory, build_world_manifest, orchestrate as run_orchestrator
 from .push import ApplePush
@@ -131,10 +139,16 @@ class Gateway:
         self.local_bridge = local_bridge
         self.local_fast = local_fast
         self.visor_memory = VisorMemory()
+        self.incidents = IncidentTracker(self.store)
+        self.attachments_dir = self.store.file.parent / "attachments"
+        self.exports_dir = self.store.file.parent / "exports"
         self.worker = ThreadPoolExecutor(max_workers=4)
         self.queue_lock = Lock()
         self.queues = {}
         self.active_agents = {}
+        self.local_cancel_events = {}
+        self.local_remote_jobs = {}
+        self.pending_job_options = {}
         self.events_lock = Lock()
         self.subscribers = set()
         self.shutdown_event = Event()
@@ -285,7 +299,7 @@ class Gateway:
         updated = self.vram.set_mode(mode)
         unloaded = []
         if updated == "sierra_safe":
-            result = self.unload_voice()
+            result = self.unload_voice(include_local_ai=True)
             unloaded = result.get("unloaded") or []
         status = self.vram.status(local_busy=bool(self.local_bridge and self.local_bridge.is_busy()))
         self.publish_event("system", {"id": "vram", "conversation": None, "status": updated})
@@ -385,7 +399,7 @@ class Gateway:
             "local_fast": self.local_fast.info() if self.local_fast else {"available": False},
         }
 
-    def unload_voice(self):
+    def unload_voice(self, *, include_local_ai=True):
         unloaded = []
         if self.whisper is not None and callable(getattr(self.whisper, "unload", None)):
             self.whisper.unload()
@@ -396,7 +410,101 @@ class Gateway:
         if self.local_fast is not None and callable(getattr(self.local_fast, "unload", None)):
             self.local_fast.unload()
             unloaded.append("capa1")
+        if include_local_ai and self.local_bridge is not None and self.local_bridge.configured():
+            release_fn = getattr(self.local_bridge, "release_memory", None)
+            if callable(release_fn):
+                rel = release_fn()
+                if isinstance(rel, dict) and rel.get("ok"):
+                    unloaded.append("local_ai")
         return {"ok": True, "unloaded": unloaded}
+
+    def list_memory(self, scope=None):
+        clean_scope = str(scope or "").strip().lower() or None
+        if clean_scope is not None and clean_scope not in ("jarvis", "roberto", "trading", "rato", "local"):
+            clean_scope = None
+        return {"notes": self.store.list_memory(scope=clean_scope)}
+
+    def save_memory(self, value):
+        if not isinstance(value, dict) or set(value) - {"scope", "id"} != {"body"}:
+            raise InvalidRequest("Invalid memory note request.")
+        note_id = value.get("id")
+        if note_id is not None:
+            if type(note_id) is not int or note_id < 1:
+                raise InvalidRequest("Invalid memory note id.")
+        saved = self.store.save_memory(value.get("body"), scope=value.get("scope", ""), note_id=note_id)
+        self.publish_event("system", {"id": "memory", "conversation": None, "status": "updated"})
+        return {"ok": True, "note": saved}
+
+    def delete_memory(self, value):
+        if not isinstance(value, dict) or set(value) != {"id"} or type(value.get("id")) is not int:
+            raise InvalidRequest("Invalid memory delete request.")
+        deleted = self.store.delete_memory(value["id"])
+        self.publish_event("system", {"id": "memory", "conversation": None, "status": "updated"})
+        return {"ok": deleted}
+
+    def list_incidents(self, limit=30):
+        return {
+            "incidents": self.incidents.list(limit=limit),
+            "report_text": self.incidents.format_report(diagnostics_snapshot=self.diagnostics(), limit=20),
+        }
+
+    def clear_incidents(self, _value=None):
+        self.incidents.clear()
+        return {"ok": True}
+
+    def save_local_attachment(self, filename, data):
+        if not data or len(data) > MAX_ATTACH_BYTES:
+            raise InvalidRequest("Attachment must be between 1 byte and 25 MB.")
+        base = Path(str(filename or "")).name
+        ext = Path(base).suffix.lower()
+        if ext not in ALLOWED_ATTACH_EXTS:
+            raise InvalidRequest(f"Unsupported attachment extension: {ext or 'none'}.")
+        stem = re.sub(r"[^A-Za-z0-9._-]", "_", Path(base).stem)[:72] or "archivo"
+        safe_name = stem + ext
+        uid = secrets.token_hex(16)
+        self.attachments_dir.mkdir(parents=True, exist_ok=True)
+        (self.attachments_dir / f"{uid}{ext}").write_bytes(data)
+        return {"ok": True, "id": f"{uid}{ext}", "name": safe_name, "size_bytes": len(data)}
+
+    def _consume_attachment(self, attach_id):
+        if not attach_id or not re.fullmatch(r"[a-f0-9]{32}\.[a-z0-9]{1,8}", str(attach_id)):
+            return None
+        candidate = (self.attachments_dir / str(attach_id)).resolve()
+        if candidate.parent != self.attachments_dir.resolve() or not candidate.is_file():
+            return None
+        return candidate
+
+    def export_document(self, value):
+        if not isinstance(value, dict) or set(value) - {"title", "content", "conversation", "subtitle"} != {"format"}:
+            raise InvalidRequest("Invalid document export request.")
+        fmt = value.get("format")
+        title = value.get("title")
+        content = value.get("content")
+        subtitle = str(value.get("subtitle") or "")[:120]
+        if not content and value.get("conversation"):
+            cid = identifier(value["conversation"])
+            conv = self.store.conversation(cid)
+            if not conv or self.paths.for_persona(conv["persona"]) is None:
+                raise InvalidRequest("The conversation is unavailable.")
+            jobs = self.store.conversation_history(cid)
+            latest = next((j for j in jobs if j.get("status") == "completed" and j.get("answer")), None)
+            if not latest:
+                raise InvalidRequest("This conversation has no completed answer to export yet.")
+            content = latest["answer"]
+            title = title or conv.get("title_override") or conv.get("title") or "Documento M.A.T.T."
+        if not content:
+            raise InvalidRequest("Provide content or a conversation with a completed answer.")
+        try:
+            return render_document(
+                self.exports_dir,
+                fmt=fmt,
+                title=title or "Documento M.A.T.T.",
+                content=content,
+                subtitle=subtitle,
+            )
+        except ValueError as error:
+            self.incidents.record("documents", "export", error, severity="warn")
+            raise InvalidRequest(str(error)) from None
 
     def subscribe_events(self):
         inbox = queue.Queue(maxsize=64)
@@ -626,12 +734,23 @@ class Gateway:
 
     def submit(self, value):
         ident, persona, text, fast, conversation = validate_request(value)
+        profile = value.get("profile")
+        if profile is not None:
+            if not isinstance(profile, str) or profile.strip().lower() not in VALID_PROFILES:
+                raise InvalidRequest("Invalid local quality profile.")
+            profile = profile.strip().lower()
+        attachment = value.get("attachment")
+        if attachment is not None:
+            if not isinstance(attachment, str) or not re.fullmatch(r"[a-f0-9]{32}\.[a-z0-9]{1,8}", attachment):
+                raise InvalidRequest("Invalid attachment reference.")
         if conversation:
             row = self.store.conversation(conversation)
             if not row or row["persona"] != persona:
                 raise InvalidRequest("The conversation does not belong to that project.")
         key = conversation or self.store.legacy_id(persona)
         with self.queue_lock:
+            if profile or attachment:
+                self.pending_job_options[ident] = {"profile": profile or "smart", "attachment": attachment}
             if self.store.submit(ident, persona, text, fast, conversation):
                 pending = self.queues.get(key)
                 if pending is None:
@@ -654,6 +773,12 @@ class Gateway:
                 if pending:
                     self.queues[key] = deque(item for item in pending if item[0] != ident)
                 active = self.active_agents.get(ident)
+                cancel_ev = self.local_cancel_events.get(ident)
+                remote_local_id = self.local_remote_jobs.get(ident)
+            if cancel_ev is not None:
+                cancel_ev.set()
+            if remote_local_id and self.local_bridge is not None:
+                self.local_bridge.cancel_job(remote_local_id)
             if active is not None and getattr(active, "process", None) is not None:
                 try:
                     active.process.terminate()
@@ -747,6 +872,7 @@ class Gateway:
             return
         self.publish_event("job", {"id": ident, "conversation": conv_id, "status": "running"})
         started = time.monotonic()
+        provider = None
         try:
             normalized = "".join(c for c in unicodedata.normalize("NFD", text.casefold())
                                  if unicodedata.category(c) != "Mn").strip(" ?¿!¡.")
@@ -866,21 +992,60 @@ class Gateway:
                 ):
                     context += "\n\nPrevious result, for context only:\n" + previous["answer"][:1200]
             if provider == "local":
+                with self.queue_lock:
+                    opts = self.pending_job_options.pop(ident, {})
+                local_profile = opts.get("profile") or "smart"
+                attach_path = self._consume_attachment(opts.get("attachment"))
                 report_progress("Releasing M.A.T.T. VRAM before local run…")
-                self.vram.prepare_for_heavy_local(self.unload_voice)
+                self.vram.prepare_for_heavy_local(lambda: self.unload_voice(include_local_ai=False))
+                cancel_ev = Event()
+                with self.queue_lock:
+                    self.local_cancel_events[ident] = cancel_ev
+                def remember_remote(remote_id):
+                    with self.queue_lock:
+                        self.local_remote_jobs[ident] = remote_id
                 try:
                     local_reply = self.local_bridge.run_chat(
                         text,
                         chat_id=conv_id,
                         mode=decision.model,
+                        profile=local_profile,
+                        project=persona,
+                        project_name=PERSONAS[persona][1],
+                        file_path=attach_path,
                         on_progress=report_progress,
+                        on_job_id=remember_remote,
+                        cancel_event=cancel_ev,
                     )
                 except LocalBridgeError as error:
+                    self.incidents.record("local_bridge", f"run_chat ({decision.model}/{local_profile})", error)
                     raise AgentUnavailable(str(error)) from error
+                finally:
+                    with self.queue_lock:
+                        self.local_cancel_events.pop(ident, None)
+                        self.local_remote_jobs.pop(ident, None)
+                    if attach_path is not None:
+                        try:
+                            attach_path.unlink(missing_ok=True)
+                        except OSError:
+                            pass
                 answer = local_reply.answer or "(Completed with media output.)"
                 if local_reply.media:
                     links = "\n".join(f"- [{item}](/v1/local/file/{item})" for item in local_reply.media)
                     answer = f"{answer}\n\nGenerated files:\n{links}"
+                meta_parts = []
+                if local_reply.profile and local_reply.profile != "smart":
+                    meta_parts.append(f"perfil {local_reply.profile}")
+                if local_reply.speed:
+                    meta_parts.append(f"{local_reply.speed} tok/s")
+                if local_reply.reason:
+                    meta_parts.append(local_reply.reason[:90])
+                if meta_parts:
+                    updated_decision = Decision(
+                        decision.model, local_reply.profile or "local", "local",
+                        " · ".join(meta_parts), None, "local",
+                    )
+                    self.store.set_job(ident, "running", decision=updated_decision)
                 completion = Completion(
                     answer, usage=0,
                     rerouted_model=local_reply.model if local_reply.model != decision.model else None,
@@ -953,9 +1118,12 @@ class Gateway:
             self._finish_job(ident, conv_id, "completed", completion=completion,
                              duration_ms=round(1000 * (time.monotonic() - started)))
         except UnconfirmedTurn as error:
+            self.incidents.record(provider or "codex", "unconfirmed_turn", error, severity="warn")
             self._finish_job(ident, conv_id, "interrupted", error=str(error),
                              duration_ms=round(1000 * (time.monotonic() - started)))
         except AgentUnavailable as error:
+            if provider != "local":
+                self.incidents.record(provider or "codex", "agent_run", error)
             self._finish_job(ident, conv_id, "failed", error=str(error),
                              duration_ms=round(1000 * (time.monotonic() - started)))
         except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError):

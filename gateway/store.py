@@ -24,7 +24,7 @@ def request_text(value):
 
 
 def validate_request(value):
-    if not isinstance(value, dict) or set(value) - {"conversation"} != {"id", "persona", "text", "fast"}:
+    if not isinstance(value, dict) or set(value) - {"conversation", "profile", "attachment"} != {"id", "persona", "text", "fast"}:
         raise InvalidRequest("Invalid request format.")
     ident, persona, text, fast = (value[key] for key in ("id", "persona", "text", "fast"))
     ident = identifier(ident)
@@ -76,6 +76,20 @@ class Store:
                     job TEXT NOT NULL, installation TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
                     due INTEGER NOT NULL, expires INTEGER NOT NULL,
                     PRIMARY KEY(job, installation));
+                CREATE TABLE IF NOT EXISTS memory_notes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scope TEXT NOT NULL DEFAULT '',
+                    body TEXT NOT NULL,
+                    updated INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS incidents (
+                    id TEXT PRIMARY KEY,
+                    created_at INTEGER NOT NULL,
+                    component TEXT NOT NULL,
+                    severity TEXT NOT NULL,
+                    stage TEXT NOT NULL,
+                    code TEXT NOT NULL,
+                    detail TEXT NOT NULL,
+                    hint TEXT NOT NULL);
             """)
             existing = {column["name"] for column in db.execute("PRAGMA table_info(jobs)")}
             conversation_columns = {column["name"] for column in db.execute("PRAGMA table_info(conversations)")}
@@ -356,3 +370,85 @@ class Store:
             if previous and previous["status"] in ("queued", "running") and status in ("completed", "failed", "interrupted"):
                 self.enqueue_alert(db, ident)
             return True
+
+    def list_memory(self, scope=None, limit=50):
+        with self.db() as db:
+            if scope:
+                rows = db.execute(
+                    "SELECT id, scope, body, updated FROM memory_notes WHERE scope IN ('', ?) ORDER BY updated DESC, id DESC LIMIT ?",
+                    (scope, limit),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT id, scope, body, updated FROM memory_notes ORDER BY updated DESC, id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            return [dict(row) for row in rows]
+
+    def save_memory(self, body, scope="", note_id=None):
+        clean_body = " ".join(str(body or "").split()).strip()
+        if not 2 <= len(clean_body) <= 400 or "\x00" in clean_body:
+            raise InvalidRequest("Memory note must be between 2 and 400 characters.")
+        clean_scope = str(scope or "").strip().lower()
+        if clean_scope not in ("", "jarvis", "roberto", "trading", "rato", "local"):
+            raise InvalidRequest("Invalid memory scope.")
+        now = int(time.time())
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if note_id is not None:
+                cur = db.execute(
+                    "UPDATE memory_notes SET scope=?, body=?, updated=? WHERE id=?",
+                    (clean_scope, clean_body, now, int(note_id)),
+                )
+                if cur.rowcount == 0:
+                    raise InvalidRequest("Memory note not found.")
+                row = db.execute("SELECT id, scope, body, updated FROM memory_notes WHERE id=?", (int(note_id),)).fetchone()
+                return dict(row)
+            count = db.execute("SELECT count(*) FROM memory_notes").fetchone()[0]
+            if count >= 50:
+                raise InvalidRequest("Maximum of 50 memory notes reached. Delete an older note first.")
+            cur = db.execute(
+                "INSERT INTO memory_notes (scope, body, updated) VALUES (?, ?, ?)",
+                (clean_scope, clean_body, now),
+            )
+            row = db.execute("SELECT id, scope, body, updated FROM memory_notes WHERE id=?", (cur.lastrowid,)).fetchone()
+            return dict(row)
+
+    def delete_memory(self, note_id):
+        with self.db() as db:
+            cur = db.execute("DELETE FROM memory_notes WHERE id=?", (int(note_id),))
+            return cur.rowcount > 0
+
+    def record_incident(self, item):
+        with self.db() as db:
+            db.execute(
+                """INSERT OR REPLACE INTO incidents (id, created_at, component, severity, stage, code, detail, hint)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    item["id"],
+                    int(item["created_at"]),
+                    item["component"],
+                    item["severity"],
+                    item["stage"],
+                    item["code"],
+                    item["detail"],
+                    item["hint"],
+                ),
+            )
+            db.execute(
+                """DELETE FROM incidents WHERE id NOT IN (
+                       SELECT id FROM incidents ORDER BY created_at DESC, rowid DESC LIMIT 100
+                   )"""
+            )
+
+    def list_incidents(self, limit=40):
+        with self.db() as db:
+            rows = db.execute(
+                "SELECT id, created_at, component, severity, stage, code, detail, hint FROM incidents ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (max(1, min(100, int(limit))),),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def clear_incidents(self):
+        with self.db() as db:
+            db.execute("DELETE FROM incidents")

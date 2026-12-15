@@ -3,8 +3,8 @@
   "use strict";
 
   const TAURI = window.__TAURI__;
-  const invoke = (cmd, args = {}) => TAURI.core.invoke(cmd, args);
-  const listen = (ev, cb) => TAURI.event.listen(ev, cb);
+  const invoke = (cmd, args = {}) => (TAURI?.core?.invoke ? TAURI.core.invoke(cmd, args) : Promise.resolve(null));
+  const listen = (ev, cb) => (TAURI?.event?.listen ? TAURI.event.listen(ev, cb) : Promise.resolve(() => {}));
   const currentWin = () => TAURI?.window?.getCurrentWindow?.();
   const REDUCE_MOTION = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -29,6 +29,10 @@
     repositories: [],
     quotas: [],
     system: null,
+    memory: [],
+    incidents: [],
+    incidentReport: "",
+    pendingAttachment: null,
     activeId: null,
     activeJobs: [],
     activePreview: [],
@@ -189,6 +193,62 @@
     box.classList.remove("hidden");
   }
 
+  function updateLocalProfileVisibility() {
+    const active = state.conversations.find((c) => c.id === state.activeId);
+    const show = Boolean(state.pendingAttachment) || active?.provider === "local";
+    $("localProfileSelect")?.classList.toggle("hidden", !show);
+  }
+
+  function setPendingAttachment(info) {
+    state.pendingAttachment = info || null;
+    const chip = $("attachChip");
+    if (chip) {
+      if (state.pendingAttachment) {
+        $("attachChipName").textContent = `📎 ${state.pendingAttachment.name}`;
+        chip.classList.remove("hidden");
+      } else {
+        chip.classList.add("hidden");
+      }
+    }
+    updateLocalProfileVisibility();
+  }
+
+  async function uploadAttachmentFile(file) {
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      showNotice("El archivo supera el límite de 25 MB.", true);
+      return;
+    }
+    try {
+      showNotice(`Subiendo ${file.name}…`, false, 3000);
+      const buf = await file.arrayBuffer();
+      const bytes = Array.from(new Uint8Array(buf));
+      const res = await invoke("gateway_upload_attachment", { filename: file.name, bytes });
+      if (res?.id) {
+        setPendingAttachment(res);
+        showNotice(`Adjunto listo para IA local: ${res.name}`, false, 3500);
+      }
+    } catch (err) {
+      showNotice(String(err), true);
+    }
+  }
+
+  async function exportAnswer(format, title, content) {
+    try {
+      const res = await api("/v1/documents/export", {
+        method: "POST",
+        body: { format, title, content },
+      });
+      if (res?.name) {
+        showNotice(`Exportado a ${res.format.toUpperCase()}: ${res.name}`, false, 5000);
+        const url = await invoke("gateway_export_url", { name: res.name });
+        if (url && TAURI?.opener?.openUrl) await TAURI.opener.openUrl(url);
+      }
+    } catch (err) {
+      showNotice(String(err), true);
+    }
+  }
+
   function showVisorHome() {
     state.activeId = null;
     state.activeJobs = [];
@@ -199,6 +259,7 @@
     $("topbarContext").innerHTML = "";
     setRoutePill("");
     $("composerRoute").textContent = "Enrutado automático por contexto";
+    updateLocalProfileVisibility();
     pushActiveContext();
     renderThreadList();
   }
@@ -210,19 +271,25 @@
 
   async function syncAll() {
     try {
-      const [convData, statusData, sysData] = await Promise.all([
+      const [convData, statusData, sysData, memData, incData] = await Promise.all([
         api("/v1/conversations?include_local=1"),
         api("/v1/status"),
         api("/v1/system"),
+        api("/v1/memory").catch(() => ({ notes: [] })),
+        api("/v1/incidents").catch(() => ({ incidents: [], report_text: "" })),
       ]);
-      state.conversations = convData.conversations || [];
-      state.repositories = convData.repositories || [];
-      state.quotas = statusData.quotas || [];
-      state.system = sysData;
-      setConnection(true);
+      state.conversations = convData?.conversations || [];
+      state.repositories = convData?.repositories || [];
+      state.quotas = statusData?.quotas || [];
+      state.system = sysData || null;
+      state.memory = memData?.notes || [];
+      state.incidents = incData?.incidents || [];
+      state.incidentReport = incData?.report_text || "";
+      setConnection(Boolean(convData));
       renderTelemetry();
       renderSpaceCounts();
       renderThreadList();
+      updateLocalProfileVisibility();
       if (state.activeId) await loadThread(state.activeId, { silent: true });
       if (state.drawerOpen) renderDrawer();
     } catch (err) {
@@ -347,6 +414,7 @@
       $("activeSubtitle").textContent = [space, prov, conv.model_override, conv.effort_override].filter(Boolean).join(" · ");
       $("topbarContext").innerHTML = `<span class="ctx-title">${escapeHtml(space)}</span><span class="ctx-sep">·</span><span class="ctx-provider">${escapeHtml(prov)}</span>`;
       $("composerRoute").textContent = `${space} · ${conv.title} (${prov})`;
+      updateLocalProfileVisibility();
       pushActiveContext();
       renderMessages(conv);
 
@@ -410,7 +478,7 @@
         ${job.error ? `<div class="turn-error">${escapeHtml(job.error)}</div>` : ""}
         <div class="turn-footer">
           <div class="turn-actions">
-            ${job.answer ? `<button class="ghost-btn compact listen-btn" type="button">Escuchar</button><button class="ghost-btn compact copy-btn" type="button">Copiar</button>` : ""}
+            ${job.answer ? `<button class="ghost-btn compact listen-btn" type="button">Escuchar</button><button class="ghost-btn compact copy-btn" type="button">Copiar</button><span class="export-sep">|</span><button class="ghost-btn compact exp-btn" data-fmt="pdf" type="button">PDF</button><button class="ghost-btn compact exp-btn" data-fmt="docx" type="button">Word</button><button class="ghost-btn compact exp-btn" data-fmt="xlsx" type="button">Excel</button><button class="ghost-btn compact exp-btn" data-fmt="pptx" type="button">PPT</button>` : ""}
           </div>
           <span class="receipt-line tabular">${escapeHtml(receiptParts.join(" · "))}</span>
         </div>
@@ -425,25 +493,48 @@
         copyBtn.textContent = "Copiado";
         setTimeout(() => { copyBtn.textContent = "Copiar"; }, 1400);
       });
+      block.querySelectorAll(".exp-btn").forEach((btn) => {
+        btn.addEventListener("click", () => exportAnswer(btn.dataset.fmt, conv.title, job.answer));
+      });
       scroll.appendChild(block);
     }
     scroll.scrollTop = scroll.scrollHeight;
   }
 
-  async function submitToThread(convId, persona, text) {
-    await api("/v1/jobs", {
-      method: "POST",
-      body: { id: uuidv4(), persona: persona || "jarvis", text, fast: false, conversation: convId },
-    });
+  async function submitToThread(convId, persona, text, { profile, attachment } = {}) {
+    const body = { id: uuidv4(), persona: persona || "jarvis", text, fast: false, conversation: convId };
+    if (profile) body.profile = profile;
+    if (attachment) body.attachment = attachment;
+    await api("/v1/jobs", { method: "POST", body });
     await loadThread(convId, { silent: true });
   }
 
   async function handleSend(text) {
     const clean = (text || "").trim();
-    if (!clean) return;
+    const attach = state.pendingAttachment;
+    if (!clean && !attach) return;
     $("sendBtn").disabled = true;
     renderVisorChoices([]);
     try {
+      const selectedProfile = $("localProfileSelect")?.value || "smart";
+      if (attach) {
+        const promptText = clean || `Analiza el archivo adjunto ${attach.name}`;
+        setPendingAttachment(null);
+        const active = state.conversations.find((c) => c.id === state.activeId);
+        let targetId = active?.provider === "local" ? active.id : null;
+        if (!targetId) {
+          const created = await api("/v1/conversations", {
+            method: "POST",
+            body: { id: uuidv4(), persona: "jarvis", provider: "local", model: "auto", title: `${attach.name}: ${promptText.slice(0, 50)}` },
+          });
+          await syncAll();
+          await openThread(created.id);
+          targetId = created.id;
+        }
+        await submitToThread(targetId, "jarvis", promptText, { profile: selectedProfile, attachment: attach.id });
+        return;
+      }
+
       if ($("fastModeCheck").checked) {
         const active = state.conversations.find((c) => c.id === state.activeId);
         const persona = active?.persona || "jarvis";
@@ -470,7 +561,11 @@
         setVoiceStatus("M.A.T.T.", msg, plan.route_label);
         if (state.activeId) showNotice(`${plan.route_label || "M.A.T.T."}: ${msg}`, false, 12000);
         if (plan.ui_action) openDrawer(plan.ui_action);
-        if (plan.systemAction === "vram_mode" || plan.systemAction === "vram_unload") await syncAll();
+        if (plan.systemAction === "export_document" && plan.export?.name) {
+          const url = await invoke("gateway_export_url", { name: plan.export.name });
+          if (url && TAURI?.opener?.openUrl) await TAURI.opener.openUrl(url);
+        }
+        if (["vram_mode", "vram_unload", "memory_saved", "memory_deleted"].includes(plan.systemAction)) await syncAll();
         speakText(msg, "jarvis");
         return;
       }
@@ -488,7 +583,7 @@
         });
         await syncAll();
         await openThread(created.id);
-        await submitToThread(created.id, "jarvis", plan.instruction || clean);
+        await submitToThread(created.id, "jarvis", plan.instruction || clean, { profile: plan.local_profile || selectedProfile });
         if (plan.ui_action) openDrawer(plan.ui_action);
         if (plan.prompt) speakText(plan.prompt, "jarvis");
         return;
@@ -516,7 +611,13 @@
         await openThread(plan.conversation.id);
         if (plan.ui_action) openDrawer(plan.ui_action);
         if (plan.instruction && plan.action === "resume") {
-          await submitToThread(plan.conversation.id, plan.conversation.persona || "jarvis", plan.instruction);
+          const isLocal = plan.conversation.provider === "local";
+          await submitToThread(
+            plan.conversation.id,
+            plan.conversation.persona || "jarvis",
+            plan.instruction,
+            isLocal ? { profile: selectedProfile } : {},
+          );
         } else if (plan.prompt) {
           speakText(plan.prompt, plan.conversation.persona || "jarvis");
         }
@@ -597,10 +698,53 @@
           <div class="kv-row"><span class="kv-label">Trading</span><span class="kv-val">Solo lectura (sandbox)</span></div>
         </div>
       </section>
+      <section class="drawer-section">
+        <div class="section-head"><h3 class="section-title">Memoria persistente</h3><span class="section-meta tabular">${state.memory.length}</span></div>
+        <form class="mem-form" id="drawerMemForm">
+          <input type="text" id="drawerMemInput" class="mem-input" maxlength="400" placeholder="Ej. Prefiero respuestas breves en español">
+          <button class="ghost-btn compact" type="submit">Guardar</button>
+        </form>
+        ${state.memory.length ? `<div class="mem-list">${state.memory.slice(0, 8).map((n) => `<div class="mem-row"><span>${escapeHtml(n.body)}</span><button class="mem-del" data-mem-del="${n.id}" type="button" aria-label="Borrar recuerdo">×</button></div>`).join("")}</div>` : `<p class="muted-copy">Sin recuerdos guardados. También puedes decir «recuerda que…».</p>`}
+      </section>
+      <section class="drawer-section">
+        <div class="section-head">
+          <h3 class="section-title">Incidentes</h3>
+          <div class="drawer-actions">
+            <button class="ghost-btn compact" id="copyIncidentReportBtn" type="button">Copiar informe</button>
+            ${state.incidents.length ? `<button class="ghost-btn compact" id="clearIncidentsBtn" type="button">Limpiar</button>` : ""}
+          </div>
+        </div>
+        ${state.incidents.length ? `<div class="incident-list">${state.incidents.slice(0, 6).map((inc) => `<div class="incident-row"><div class="incident-head"><span>${escapeHtml(inc.component)} · ${escapeHtml(inc.code)}</span><span>${escapeHtml(inc.id)}</span></div><div class="incident-detail">${escapeHtml(inc.detail)}</div></div>`).join("")}</div>` : `<p class="muted-copy">Sin incidentes recientes.</p>`}
+      </section>
     `;
     $("drawerRefreshSysBtn")?.addEventListener("click", () => syncAll());
     $("drawerUnloadVramBtn")?.addEventListener("click", () => unloadVram());
     body.querySelectorAll("[data-vram]").forEach((btn) => btn.addEventListener("click", () => setVramMode(btn.dataset.vram)));
+    $("drawerMemForm")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const val = $("drawerMemInput")?.value?.trim();
+      if (!val) return;
+      try {
+        await api("/v1/memory", { method: "POST", body: { body: val, scope: "" } });
+        await syncAll();
+      } catch (err) { showNotice(String(err), true); }
+    });
+    body.querySelectorAll("[data-mem-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await api("/v1/memory/delete", { method: "POST", body: { id: Number(btn.dataset.memDel) } });
+          await syncAll();
+        } catch (err) { showNotice(String(err), true); }
+      });
+    });
+    $("copyIncidentReportBtn")?.addEventListener("click", () => {
+      navigator.clipboard?.writeText(state.incidentReport || "M.A.T.T. — 0 incidentes.");
+      showNotice("Informe de diagnóstico saneado copiado al portapapeles.", false, 3500);
+    });
+    $("clearIncidentsBtn")?.addEventListener("click", async () => {
+      await api("/v1/incidents/clear", { method: "POST", body: {} });
+      await syncAll();
+    });
   }
 
   async function loadGitDiff(convId) {
@@ -955,9 +1099,25 @@
     $("composerForm").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const txt = $("composerInput").value;
-      if (!txt.trim()) return;
+      if (!txt.trim() && !state.pendingAttachment) return;
       $("composerInput").value = "";
       await handleSend(txt);
+    });
+    $("attachBtn")?.addEventListener("click", () => $("attachInput")?.click());
+    $("attachInput")?.addEventListener("change", (ev) => {
+      const file = ev.target.files?.[0];
+      ev.target.value = "";
+      if (file) uploadAttachmentFile(file);
+    });
+    $("attachClearBtn")?.addEventListener("click", () => setPendingAttachment(null));
+    const stage = $("visorStage");
+    stage?.addEventListener("dragover", (ev) => { ev.preventDefault(); stage.classList.add("drag-over"); });
+    stage?.addEventListener("dragleave", (ev) => { if (ev.target === stage) stage.classList.remove("drag-over"); });
+    stage?.addEventListener("drop", (ev) => {
+      ev.preventDefault();
+      stage.classList.remove("drag-over");
+      const file = ev.dataTransfer?.files?.[0];
+      if (file) uploadAttachmentFile(file);
     });
     $("composerInput").addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); $("composerForm").requestSubmit(); }

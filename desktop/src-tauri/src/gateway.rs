@@ -190,6 +190,31 @@ impl GatewayClient {
             .to_string())
     }
 
+    pub fn upload_attachment(&self, filename: &str, bytes: &[u8]) -> Result<Value, String> {
+        let tok = self.ensure_connected()?;
+        let url = format!("{}/v1/local/attach", self.base_url);
+        let resp = self
+            .agent
+            .post(&url)
+            .set("Authorization", &format!("Bearer {}", tok))
+            .set("Content-Type", "application/octet-stream")
+            .set("X-Filename", filename)
+            .timeout(Duration::from_secs(60))
+            .send_bytes(bytes)
+            .map_err(|e| match e {
+                ureq::Error::Status(code, r) => {
+                    let txt = r.into_string().unwrap_or_default();
+                    serde_json::from_str::<Value>(&txt)
+                        .ok()
+                        .and_then(|v| v.get("error").and_then(|m| m.as_str()).map(|s| s.to_string()))
+                        .unwrap_or_else(|| format!("Error subiendo adjunto (HTTP {})", code))
+                }
+                ureq::Error::Transport(t) => format!("Error de conexión subiendo adjunto: {}", t),
+            })?;
+        resp.into_json()
+            .map_err(|e| format!("Respuesta inválida al subir adjunto: {}", e))
+    }
+
     pub fn fetch_speak_wav(&self, text: &str, persona: &str, language: &str) -> Result<Vec<u8>, String> {
         let tok = self.ensure_connected()?;
         let url = format!("{}/v1/speak", self.base_url);

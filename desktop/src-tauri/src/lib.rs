@@ -244,8 +244,16 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
                         hud::show_cockpit(&app_cb);
                         hud::hide_hud(&app_cb);
                     }
-                    if sys_action == "vram_mode" || sys_action == "vram_unload" {
+                    if sys_action == "vram_mode" || sys_action == "vram_unload" || sys_action == "memory_saved" || sys_action == "memory_deleted" {
                         let _ = app_cb.emit("matt-ui-action", json!({ "sync": true }));
+                    }
+                    if sys_action == "export_document" {
+                        if let Some(fname) = plan.get("export").and_then(|e| e.get("name")).and_then(|v| v.as_str()) {
+                            if let Ok(tok) = gateway.ensure_connected() {
+                                let url = format!("{}/v1/exports/{}?token={}", gateway.base_url(), fname, tok);
+                                let _ = tauri_plugin_opener::OpenerExt::opener(&app_cb).open_url(url, None::<&str>);
+                            }
+                        }
                     }
                     emit_hud_state(&app_cb, "speaking", &msg, json!([]), route_label);
                     speak_on_engine(
@@ -265,6 +273,10 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
                         .get("local_mode")
                         .and_then(|v| v.as_str())
                         .unwrap_or("auto");
+                    let local_profile = plan
+                        .get("local_profile")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("smart");
                     let title = plan
                         .get("title")
                         .and_then(|v| v.as_str())
@@ -295,6 +307,7 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
                                 "text": instr,
                                 "fast": false,
                                 "conversation": cid,
+                                "profile": local_profile,
                             })),
                         );
                         let _ = app_cb.emit("matt-open-thread", json!({ "id": cid }));
@@ -528,6 +541,26 @@ fn gateway_file_url(state: State<'_, AppState>, name: String) -> Result<String, 
 }
 
 #[tauri::command]
+fn gateway_export_url(state: State<'_, AppState>, name: String) -> Result<String, String> {
+    let tok = state.gateway.ensure_connected()?;
+    Ok(format!(
+        "{}/v1/exports/{}?token={}",
+        state.gateway.base_url(),
+        name,
+        tok
+    ))
+}
+
+#[tauri::command]
+fn gateway_upload_attachment(
+    state: State<'_, AppState>,
+    filename: String,
+    bytes: Vec<u8>,
+) -> Result<Value, String> {
+    state.gateway.upload_attachment(&filename, &bytes)
+}
+
+#[tauri::command]
 fn set_active_context(
     state: State<'_, AppState>,
     thread_id: Option<String>,
@@ -673,6 +706,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             gateway_request,
             gateway_file_url,
+            gateway_export_url,
+            gateway_upload_attachment,
             set_active_context,
             toggle_voice_cmd,
             cancel_voice_cmd,
