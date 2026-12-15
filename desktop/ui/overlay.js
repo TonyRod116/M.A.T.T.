@@ -204,12 +204,19 @@
     renderChoices(payload?.choices || []);
   });
 
+  function dismissHud() {
+    state.listening = false;
+    state.speaking = false;
+    invoke("cancel_voice_cmd").catch(() => invoke("hide_hud_cmd"));
+  }
+
   $("hudMicBtn").addEventListener("click", () => invoke("toggle_voice_cmd", { fromCockpit: false }));
   $("hudOpenBtn").addEventListener("click", () => invoke("open_cockpit_cmd", { threadId: null }));
-  $("hudCloseBtn").addEventListener("click", () => invoke("cancel_voice_cmd"));
+  $("hudCloseBtn").addEventListener("click", dismissHud);
+  if ($("hudCloseXBtn")) $("hudCloseXBtn").addEventListener("click", dismissHud);
 
   document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") invoke("cancel_voice_cmd");
+    if (ev.key === "Escape") dismissHud();
   });
 
   drawCore(0);

@@ -20,8 +20,13 @@ pub fn apply_cockpit_vibrancy(window: &WebviewWindow) {
     }
 }
 
-/// Configure the floating center HUD window so it NEVER steals focus from Sierra Chart or VS Code.
+/// Configure the floating center HUD window as an always-on-top tool window (out of Alt+Tab/taskbar).
+/// Opening uses `SW_SHOWNOACTIVATE` so `Alt+Space` never steals focus from Sierra Chart or VS Code,
+/// while deliberately omitting `WS_EX_NOACTIVATE` so clicking "Cerrar" / choices in WebView2 works
+/// reliably on the very first click.
 pub fn configure_hud_window(window: &WebviewWindow) {
+    let _ = window.set_always_on_top(true);
+    let _ = window.set_skip_taskbar(true);
     #[cfg(target_os = "windows")]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -32,16 +37,13 @@ pub fn configure_hud_window(window: &WebviewWindow) {
             unsafe {
                 let h = hwnd.0 as *mut std::ffi::c_void;
                 let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
-                let next = style
-                    | (WS_EX_NOACTIVATE as isize)
+                let next = (style & !(WS_EX_NOACTIVATE as isize))
                     | (WS_EX_TOOLWINDOW as isize)
                     | (WS_EX_TOPMOST as isize);
                 SetWindowLongPtrW(h, GWL_EXSTYLE, next);
             }
         }
     }
-    let _ = window.set_always_on_top(true);
-    let _ = window.set_skip_taskbar(true);
 }
 
 /// Capture the active Windows foreground window title (<1ms, 100% local, zero screenshots).
@@ -88,10 +90,23 @@ pub fn show_center_hud(app: &AppHandle) {
     }
     #[cfg(target_os = "windows")]
     {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
+        };
         if let Ok(hwnd) = win.hwnd() {
             unsafe {
-                ShowWindow(hwnd.0 as *mut std::ffi::c_void, SW_SHOWNOACTIVATE);
+                let h = hwnd.0 as *mut std::ffi::c_void;
+                ShowWindow(h, SW_SHOWNOACTIVATE);
+                SetWindowPos(
+                    h,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
             }
             return;
         }
@@ -101,6 +116,17 @@ pub fn show_center_hud(app: &AppHandle) {
 
 pub fn hide_hud(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("hud") {
+        // Explicit Win32 SW_HIDE is mandatory because show_center_hud uses SW_SHOWNOACTIVATE
+        // directly; tao's cached WindowFlags::VISIBLE stays false so win.hide() alone is a no-op.
+        #[cfg(target_os = "windows")]
+        {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+            if let Ok(hwnd) = win.hwnd() {
+                unsafe {
+                    ShowWindow(hwnd.0 as *mut std::ffi::c_void, SW_HIDE);
+                }
+            }
+        }
         let _ = win.hide();
     }
 }

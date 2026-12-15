@@ -6,6 +6,7 @@ mod tray;
 use audio::{ChimeKind, VoiceEngine};
 use gateway::GatewayClient;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
@@ -14,9 +15,14 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 pub struct AppState {
     pub gateway: GatewayClient,
     pub voice: Arc<VoiceEngine>,
+    pub voice_session_gen: Arc<AtomicU64>,
     pub active_thread_id: Mutex<Option<String>>,
     pub active_persona: Mutex<String>,
     pub fast_mode: Mutex<bool>,
+}
+
+fn is_session_current(session_gen: &AtomicU64, expected: u64) -> bool {
+    session_gen.load(Ordering::SeqCst) == expected
 }
 
 fn emit_hud_state(
@@ -116,6 +122,8 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
     let app_cb = app.clone();
     let gateway = state.gateway.clone();
     let voice = state.voice.clone();
+    let session_gen = state.voice_session_gen.clone();
+    let my_session = session_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let active_id = state.active_thread_id.lock().ok().and_then(|g| g.clone());
     let active_persona = state
         .active_persona
@@ -126,6 +134,9 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
     let fast_mode = state.fast_mode.lock().ok().map(|g| *g).unwrap_or(false);
 
     let res = state.voice.start_capture(app.clone(), move |maybe_wav| {
+        if !is_session_current(&session_gen, my_session) {
+            return;
+        }
         let Some(wav) = maybe_wav else {
             emit_hud_state(&app_cb, "idle", "No se detectó voz", json!([]), None);
             if show_floating {
@@ -145,6 +156,9 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
         let spoken = match gateway.transcribe_wav(&wav) {
             Ok(t) if !t.is_empty() => t,
             Ok(_) => {
+                if !is_session_current(&session_gen, my_session) {
+                    return;
+                }
                 emit_hud_state(&app_cb, "idle", "No se detectó voz", json!([]), None);
                 if show_floating {
                     schedule_hud_autohide(app_cb, voice, 1400);
@@ -152,6 +166,9 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
                 return;
             }
             Err(err) => {
+                if !is_session_current(&session_gen, my_session) {
+                    return;
+                }
                 emit_hud_state(&app_cb, "error", &err, json!([]), None);
                 if show_floating {
                     schedule_hud_autohide(app_cb, voice, 3200);
@@ -159,6 +176,9 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
                 return;
             }
         };
+        if !is_session_current(&session_gen, my_session) {
+            return;
+        }
 
         emit_hud_state(
             &app_cb,
@@ -177,6 +197,9 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
             }
             match gateway.request_json("POST", "/v1/fast/chat", Some(body)) {
                 Ok(reply) => {
+                    if !is_session_current(&session_gen, my_session) {
+                        return;
+                    }
                     let ans = reply
                         .get("text")
                         .and_then(|v| v.as_str())
@@ -220,6 +243,9 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
 
         match gateway.request_json("POST", "/v1/orchestrate", Some(req)) {
             Ok(plan) => {
+                if !is_session_current(&session_gen, my_session) {
+                    return;
+                }
                 let action = plan.get("action").and_then(|v| v.as_str()).unwrap_or("");
                 let route_label = plan.get("route_label").and_then(|v| v.as_str());
                 let ui_action = plan.get("ui_action").and_then(|v| v.as_str());
@@ -478,6 +504,9 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
                 );
             }
             Err(err) => {
+                if !is_session_current(&session_gen, my_session) {
+                    return;
+                }
                 emit_hud_state(&app_cb, "error", &err, json!([]), None);
                 if show_floating {
                     schedule_hud_autohide(app_cb, voice, 3200);
@@ -488,6 +517,9 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
 
     if let Err(err) = res {
         emit_hud_state(app, "error", &err, json!([]), None);
+        if show_floating {
+            schedule_hud_autohide(app.clone(), state.voice.clone(), 3000);
+        }
     }
 }
 
@@ -589,8 +621,10 @@ fn toggle_voice_cmd(app: AppHandle, from_cockpit: bool) {
 
 #[tauri::command]
 fn cancel_voice_cmd(app: AppHandle, state: State<'_, AppState>) {
+    state.voice_session_gen.fetch_add(1, Ordering::SeqCst);
     state.voice.cancel_capture();
     state.voice.stop_speech();
+    emit_hud_state(&app, "idle", "", json!([]), None);
     hud::hide_hud(&app);
 }
 
@@ -669,9 +703,11 @@ pub fn run() {
             let gateway = GatewayClient::new();
             let voice = Arc::new(VoiceEngine::new(handle.clone()));
 
+            let voice_session_gen = Arc::new(AtomicU64::new(0));
             app.manage(AppState {
                 gateway: gateway.clone(),
                 voice: voice.clone(),
+                voice_session_gen: voice_session_gen.clone(),
                 active_thread_id: Mutex::new(None),
                 active_persona: Mutex::new("jarvis".to_string()),
                 fast_mode: Mutex::new(false),
@@ -691,6 +727,18 @@ pub fn run() {
 
             if let Some(hud_win) = app.get_webview_window("hud") {
                 hud::configure_hud_window(&hud_win);
+                let hud_app = handle.clone();
+                let hud_voice = voice.clone();
+                let hud_gen = voice_session_gen.clone();
+                hud_win.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        hud_gen.fetch_add(1, Ordering::SeqCst);
+                        hud_voice.cancel_capture();
+                        hud_voice.stop_speech();
+                        hud::hide_hud(&hud_app);
+                    }
+                });
             }
 
             let shortcut = Shortcut::new(Some(Modifiers::ALT), Code::Space);
@@ -720,4 +768,19 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("Failed to start M.A.T.T. Desktop");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_generation_invalidates_cancelled_voice_run() {
+        let gen = AtomicU64::new(0);
+        let run1 = gen.fetch_add(1, Ordering::SeqCst) + 1;
+        assert!(is_session_current(&gen, run1));
+        // Simulates cancel_voice_cmd incrementing the session generation
+        gen.fetch_add(1, Ordering::SeqCst);
+        assert!(!is_session_current(&gen, run1));
+    }
 }
