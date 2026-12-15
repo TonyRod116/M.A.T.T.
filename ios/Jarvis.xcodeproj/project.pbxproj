@@ -10,6 +10,11 @@
 		BB3100000000000000000004 = {isa = PBXBuildFile; fileRef = BB3100000000000000000014; };
 		BB3100000000000000000005 = {isa = PBXBuildFile; fileRef = BB3100000000000000000015; };
 		BB3100000000000000000006 = {isa = PBXBuildFile; fileRef = BB3100000000000000000018; };
+		BB3100000000000000000007 = {isa = PBXBuildFile; fileRef = BB3100000000000000000019; };
+		BB3100000000000000000008 = {isa = PBXBuildFile; fileRef = BB310000000000000000001A; };
+		BB3100000000000000000009 = {isa = PBXBuildFile; fileRef = BB310000000000000000001B; };
+		BB310000000000000000000A = {isa = PBXBuildFile; fileRef = BB310000000000000000001C; };
+		BB310000000000000000000B = {isa = PBXBuildFile; fileRef = BB310000000000000000001D; };
 		BB3100000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JarvisApp.swift; sourceTree = "<group>"; };
 		BB3100000000000000000012 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		BB3100000000000000000013 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Client.swift; sourceTree = "<group>"; };
@@ -17,6 +22,11 @@
 		BB3100000000000000000015 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB3100000000000000000016 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Jarvis.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB3100000000000000000018 = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		BB3100000000000000000019 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		BB310000000000000000001A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		BB310000000000000000001B = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationsView.swift; sourceTree = "<group>"; };
+		BB310000000000000000001C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		BB310000000000000000001D = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotasView.swift; sourceTree = "<group>"; };
 		BB3100000000000000000020 = {
 			isa = PBXGroup;
 			children = (BB3100000000000000000021, BB3100000000000000000022, BB3100000000000000000017,);
@@ -24,7 +34,7 @@
 		};
 		BB3100000000000000000021 = {
 			isa = PBXGroup;
-			children = (BB3100000000000000000011, BB3100000000000000000012, BB3100000000000000000013, BB3100000000000000000014, BB3100000000000000000015, BB3100000000000000000018,);
+			children = (BB3100000000000000000011, BB3100000000000000000012, BB3100000000000000000013, BB3100000000000000000014, BB3100000000000000000019, BB310000000000000000001A, BB310000000000000000001B, BB310000000000000000001C, BB310000000000000000001D, BB3100000000000000000015, BB3100000000000000000018,);
 			path = Jarvis;
 			sourceTree = "<group>";
 		};
@@ -37,7 +47,7 @@
 		BB3100000000000000000030 = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (BB3100000000000000000001, BB3100000000000000000002, BB3100000000000000000003, BB3100000000000000000004,);
+			files = (BB3100000000000000000001, BB3100000000000000000002, BB3100000000000000000003, BB3100000000000000000004, BB3100000000000000000007, BB3100000000000000000008, BB3100000000000000000009, BB310000000000000000000A, BB310000000000000000000B,);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		BB3100000000000000000031 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
@@ -80,13 +90,13 @@
 		BB3100000000000000000052 = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = BB3100000000000000000017;
-			buildSettings = {};
+			buildSettings = {MATT_APNS_ENVIRONMENT = development; };
 			name = Debug;
 		};
 		BB3100000000000000000053 = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = BB3100000000000000000017;
-			buildSettings = {};
+			buildSettings = {MATT_APNS_ENVIRONMENT = production; };
 			name = Release;
 		};
 		BB3100000000000000000017 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Jarvis.xcconfig; sourceTree = SOURCE_ROOT; };

@@ -1,11 +1,13 @@
 [Unit]
-Description=M.A.T.T. en WSL
+Description=M.A.T.T. local gateway (WSL)
 
 [Service]
 Type=exec
 WorkingDirectory=%h/code/Cool_Projects/Matt
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/python3 -B -m gateway.server
+Environment=PATH=%h/.local/state/matt/voice/venv/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/.local/state/matt/env
+# Point ExecStart to %h/.local/state/matt/voice/venv/bin/python after running scripts/install-voice.sh
+ExecStart=/usr/bin/env python3 -B -m gateway.server
 UMask=0077
 Restart=on-failure
 RestartSec=4s

@@ -17,7 +17,10 @@ mkdir -p "$output/ipa"
 export_options="$output/export-options.plist"
 archive="$output/MATT.xcarchive"
 
-app-store-connect apps get "$MATT_APPLE_ID" --json | python3 -B -c '
+if [[ $# -eq 2 && $1 == --verified-build-number && $2 =~ ^[1-9][0-9]*$ ]]; then
+    next_build="$2"
+elif [[ $# -eq 0 ]]; then
+    app-store-connect apps get "$MATT_APPLE_ID" --json | python3 -B -c '
 import json
 import sys
 
@@ -28,10 +31,14 @@ if str(app.get("id")) != sys.argv[1] or attributes.get("bundleId") != sys.argv[2
     raise SystemExit("The App Store Connect record does not match the expected app.")
 ' "$MATT_APPLE_ID" "$bundle_id"
 
-latest="$(app-store-connect get-latest-testflight-build-number --all-versions "$MATT_APPLE_ID")"
-if [[ -z "$latest" || "$latest" == None ]]; then latest=0; fi
-[[ $latest =~ ^[0-9]+$ ]] || { printf 'Unexpected TestFlight build number: %s\n' "$latest" >&2; exit 1; }
-next_build="$((10#$latest + 1))"
+    latest="$(app-store-connect get-latest-testflight-build-number --all-versions "$MATT_APPLE_ID")"
+    if [[ -z "$latest" || "$latest" == None ]]; then latest=0; fi
+    [[ $latest =~ ^[0-9]+$ ]] || { printf 'Unexpected TestFlight build number: %s\n' "$latest" >&2; exit 1; }
+    next_build="$((10#$latest + 1))"
+else
+    printf 'Expected no arguments or --verified-build-number NUMBER.\n' >&2
+    exit 2
+fi
 
 xcode-project use-profiles --project "$project" --export-options-plist "$export_options" \
     --custom-export-options='{"testFlightInternalTestingOnly":true}'
@@ -60,16 +67,19 @@ codesign --verify --deep --strict "$app"
 signature="$(codesign -dvv "$app" 2>&1)"
 grep -qx "TeamIdentifier=$MATT_APPLE_TEAM_ID" <<< "$signature"
 security cms -D -i "$app/embedded.mobileprovision" -o "$audit/profile.plist"
+codesign --display --entitlements - --xml "$app" >"$audit/signing.plist"
 
-python3 -B - "$app/Info.plist" "$audit/profile.plist" "$bundle_id" "$version" "$next_build" "$MATT_APPLE_TEAM_ID" <<'PY'
+python3 -B - "$app/Info.plist" "$audit/profile.plist" "$audit/signing.plist" "$bundle_id" "$version" "$next_build" "$MATT_APPLE_TEAM_ID" <<'PY'
 import plistlib
 import sys
 
-info_path, profile_path, bundle_id, version, build, team = sys.argv[1:]
+info_path, profile_path, signing_path, bundle_id, version, build, team = sys.argv[1:]
 with open(info_path, "rb") as stream:
     app = plistlib.load(stream)
 with open(profile_path, "rb") as stream:
     profile = plistlib.load(stream)
+with open(signing_path, "rb") as stream:
+    signing = plistlib.load(stream)
 
 def require(condition, message):
     if not condition:
@@ -78,10 +88,14 @@ def require(condition, message):
 require(app["CFBundleIdentifier"] == bundle_id, "Unexpected bundle identifier.")
 require(app["CFBundleShortVersionString"] == version, "Unexpected marketing version.")
 require(app["CFBundleVersion"] == build, "Unexpected build number.")
+require(app.get("ITSAppUsesNonExemptEncryption") is False,
+        "The signed IPA must declare exempt encryption as a Boolean.")
 require(team in profile["TeamIdentifier"], "Unexpected provisioning team.")
 entitlements = profile["Entitlements"]
 require(entitlements["application-identifier"].partition(".")[2] == bundle_id, "Unexpected application entitlement.")
 require(entitlements.get("get-task-allow") is False, "The IPA has a development entitlement.")
+require(entitlements.get("aps-environment") == "production" and signing.get("aps-environment") == "production",
+        "The signed TestFlight IPA needs production Push Notifications.")
 print(f"Verified {bundle_id} {version} ({build}) for Apple team {team}.")
 PY
 

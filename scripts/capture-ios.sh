@@ -36,7 +36,7 @@ xcrun simctl bootstatus "$device" -b
 app="$output/DerivedData/Build/Products/Debug-iphonesimulator/Jarvis.app"
 bundle_id=com.tonirod.jarvispersonal
 xcrun simctl install "$device" "$app"
-for scene in jarvis conversations clarification roberto trading rato quotas onboarding; do
+for scene in jarvis router listening composer conversations clarification trading-browse proposal roberto trading rato quotas about settings onboarding; do
   xcrun simctl launch --terminate-running-process "$device" "$bundle_id" "--jarvis-capture=$scene"
   case "$scene" in
     conversations|quotas) sleep 4 ;;

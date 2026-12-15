@@ -66,7 +66,7 @@ def run_claude(home, text, model, effort, *, cwd=None, thread=None, expected=Non
             "--strict-mcp-config", "--permission-mode", "dontAsk", "--tools", "",
             "--disallowedTools", "mcp__*", "--disable-slash-commands", "--permission-prompts", "none",
             "--no-chrome", "--prompt-suggestions", "false", "--max-turns", "1",
-            "--system-prompt", "You are Jarvis. Reply in the language of the request, using the supplied text. Do not use tools.",
+            "--system-prompt", "Reply as the assistant named in the supplied context, in the language of the request. Do not use tools.",
             "--output-format", "stream-json", "--verbose",
         ]
         if expected:

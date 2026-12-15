@@ -2,11 +2,19 @@
 
 [Referencia visual](design/iphone-reference.jpg)
 
-La cabecera muestra M.A.T.T. y su nombre completo, Modular Artificial Thinking & Tasking. La pantalla principal usa grafito y un único botón para hablar. Conversaciones queda en la barra superior y ofrece búsqueda, hilos fijados y estado. General usa azul, BuildApp ámbar teja, Trading verde con un acento rojo y Rato al Sol violeta. El nombre y el icono acompañan al color. El dial se ilumina al escuchar. El botón y el texto comunican el estado con VoiceOver o Reducir movimiento.
+La nueva vista usa grafito cálido, texto marfil y un acento verde discreto. AI, Conversations y Usage están en la barra inferior. El micrófono principal tiene un aro que responde a la amplitud medida de voz durante la escucha. Reducir movimiento oculta el aro y conserva el estado de escucha. Al tocar M.A.T.T. se muestra Much Above Typical Tech, la versión y el número de build.
 
-Cuando hay un destino claro, la app muestra dónde se enviará el dictado y permite cambiarlo. Ante dos hilos posibles, lee la pregunta, vuelve a escuchar y conserva el dictado original. Las mismas opciones se pueden tocar. Desde un hilo visible, una pregunta de seguimiento usa ese contexto salvo que haya una indicación explícita de cambiar de conversación. El campo de texto permite editar o escribir.
+Las conversaciones se ordenan de más nueva a más antigua y se agrupan por fecha. La búsqueda combina título, repositorio, IA y actividad conocida por M.A.T.T. Fijar un hilo añade un acceso directo. BuildApp usa su marca, Trading una línea quebrada ascendente, General una brújula y Rato al Sol un horizonte. El hilo abierto muestra el nombre del asistente. Una actividad desconocida en otro cliente se muestra como tal.
 
-Cada encargo muestra su estado, su modelo y los tokens si Codex informa del consumo. La lectura en voz alta usa la voz elegida para cada persona. La pantalla de cuotas muestra el porcentaje, la renovación y la hora de la lectura.
+En un hilo abierto el campo de texto queda a la izquierda y el micrófono a la derecha. `/rename <título>` guarda el título y `/model` consulta el último modelo confirmado. Por voz se puede cambiar el modelo y el esfuerzo del hilo dentro del proveedor. La cabecera indica las preferencias guardadas.
+
+En AI, retomar un hilo por su nombre abre su historial. Una orden clara de crear un hilo lo abre directamente, también desde una aclaración. Si incluye un encargo, la app anuncia el destino y envía la instrucción. El botón para crear un hilo está encima de las sugerencias del proyecto.
+
+Usage muestra las dos ventanas por proveedor. La semanal tiene siete segmentos, ancho completo y más altura. La de cinco horas tiene cinco segmentos, aproximadamente dos tercios del ancho y una altura menor. Los segmentos representan cuánto queda del cupo, con relleno parcial. El verde menta es más vivo con saldo alto y se apaga al bajar. El tramo entre 20 % y 40 % usa ámbar. Con 20 % o menos, la cifra y la barra usan rojo, incluido el fondo de la barra si queda cero. Una ventana sin lectura confirmada se muestra como desconocida y conserva el color neutro.
+
+Usage se adapta al espacio disponible sin desplazamiento. El iPhone 13 mini es la referencia de la vista vertical. La interfaz compacta conserva ambas ventanas y sus fechas. Un formato horizontal ancho muestra los proveedores en columnas. Si las lecturas juntas superan la altura disponible, se puede cambiar de proveedor con un selector. El botón de actualizar de iPhone reemplaza el gesto de arrastrar.
+
+Ajustes permite cambiar el tamaño de letra de conversaciones, escuchar muestras de voz y elegir si las respuestas se leen al tocar o automáticamente. El modo automático solo encola las respuestas nuevas observadas en el hilo abierto, lee una por vez y deja de leer al salir del hilo o pasar a segundo plano. [Propuestas de perfiles y skills](docs/PERSONALITIES.md)
 
 ## Qué aportó la búsqueda
 

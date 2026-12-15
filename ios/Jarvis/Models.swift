@@ -11,6 +11,54 @@ enum DictationLanguage: String, CaseIterable, Identifiable {
     var greeting: String { self == .english ? "Hello" : "Hola" }
 }
 
+struct ComputerDictation: Decodable {
+    let text: String
+    let language: String
+
+    var detectedLanguage: DictationLanguage? {
+        DictationLanguage.allCases.first { $0.code == language }
+    }
+}
+
+enum ReplyTextSize: String, CaseIterable, Identifiable {
+    case standard = "Standard"
+    case large = "Large"
+    case extraLarge = "Extra large"
+
+    var id: String { rawValue }
+    var scale: Double {
+        switch self {
+        case .standard: 1
+        case .large: 1.22
+        case .extraLarge: 1.44
+        }
+    }
+}
+
+struct ReplyReadout {
+    private var thread: String?
+    private var expected: Set<String> = []
+    private(set) var waiting: [String] = []
+
+    mutating func follow(_ visibleThread: String?) {
+        guard thread != visibleThread else { return }
+        thread = visibleThread
+        expected.removeAll()
+        waiting.removeAll()
+    }
+
+    mutating func observe(pending: [String], completed: [String], submitted: String? = nil) {
+        guard thread != nil else { return }
+        expected.formUnion(pending)
+        if let submitted { expected.insert(submitted) }
+        for id in completed where expected.remove(id) != nil { waiting.append(id) }
+    }
+
+    mutating func take() -> String? { waiting.isEmpty ? nil : waiting.removeFirst() }
+
+    mutating func discardWaiting() { waiting.removeAll() }
+}
+
 enum Persona: String, CaseIterable, Identifiable, Codable {
     case jarvis, roberto, trading, rato
     var id: String { rawValue }
@@ -18,8 +66,15 @@ enum Persona: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .jarvis: return "Jarvis"
         case .roberto: return "Roberto"
-        case .trading: return "Trading"
-        case .rato: return "Rato al Sol"
+        case .trading: return "Dalio"
+        case .rato: return "Solete"
+        }
+    }
+    var recognitionNames: [String] {
+        switch self {
+        case .trading: [name, "Trading", project]
+        case .rato: [name, project]
+        default: [name]
         }
     }
     var project: String {
@@ -33,14 +88,27 @@ enum Persona: String, CaseIterable, Identifiable, Codable {
     var rate: Float {
         switch self {
         case .jarvis: return 0.46
-        case .roberto: return 0.50
+        case .roberto: return 0.47
         case .trading: return 0.44
         case .rato: return 0.48
         }
     }
+
+    func voiceSample(_ language: DictationLanguage) -> String {
+        switch (self, language) {
+        case (.jarvis, .spanish): "Hola, Tony. ¿En qué quieres trabajar hoy?"
+        case (.jarvis, .english): "Hello, Tony. What are we working on today?"
+        case (.roberto, .spanish): "Dime qué parte de BuildApp revisamos."
+        case (.roberto, .english): "Tell me where to start in BuildApp."
+        case (.trading, .spanish): "Primero los datos. ¿Qué comprobamos?"
+        case (.trading, .english): "Data first. What are we checking?"
+        case (.rato, .spanish): "¿Buscamos un buen sitio al sol?"
+        case (.rato, .english): "Shall we find a good spot in the sun?"
+        }
+    }
 }
 
-enum Provider: String, Codable {
+enum Provider: String, Codable, CaseIterable {
     case openai, claude, gemini
 
     var name: String {
@@ -59,21 +127,360 @@ struct Conversation: Codable, Identifiable, Equatable {
     let provider: Provider
     let status: String?
     let updated: Double?
+    var project: String? = nil
+    var modelOverride: String? = nil
+    var effortOverride: String? = nil
+    var unreadCount: Int? = nil
+    var progress: String? = nil
+
+    var projectName: String { project ?? persona.project }
+
+    var modelLabel: String? {
+        switch modelOverride {
+        case "claude-opus-5-5": return "Opus 5.5"
+        case "claude-sonnet-5-5": return "Sonnet 5.5"
+        default: return modelOverride
+        }
+    }
+
+    var providerLabel: String {
+        [provider.name, modelLabel, effortOverride?.capitalized].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    var activityDate: Date? {
+        updated.flatMap { $0.isFinite && $0 > 0 ? Date(timeIntervalSince1970: $0) : nil }
+    }
+
+    var activityLabel: String { statusText ?? "No local activity" }
 
     var statusText: String? {
         switch status {
         case "queued": return "Queued"
         case "running": return "Running"
         case "completed": return "Answered"
+        case "cancelled": return "Cancelled"
         case "interrupted": return "Unconfirmed"
         case "failed": return "Needs attention"
-        default: return provider == .gemini ? "Sending unavailable" : nil
+        default: return nil
         }
     }
 }
 
+struct Repository: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let persona: Persona
+}
+
+struct VoiceEngineInfo: Decodable, Equatable {
+    let available: Bool
+    let engine: String
+    let model: String?
+    let device: String?
+
+    var summary: String {
+        [engine, model, device].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    var displayName: String {
+        switch engine {
+        case "qwen3-tts": return "Qwen3-TTS"
+        case "kokoro-82m": return "Kokoro-82M"
+        case "piper": return "Piper (CPU)"
+        case "faster-whisper": return "faster-whisper"
+        case "whisper-cpp": return "whisper.cpp"
+        default: return engine
+        }
+    }
+}
+
+enum SpeechChunker {
+    static func split(_ text: String, maxChunk: Int = 220) -> [String] {
+        var cleaned = text.replacingOccurrences(of: #"```[\s\S]*?```"#, with: " code block omitted. ", options: .regularExpression)
+        cleaned = cleaned.replacingOccurrences(of: #"`([^`]+)`"#, with: "$1", options: .regularExpression)
+        cleaned = cleaned.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
+        cleaned = cleaned.replacingOccurrences(of: #"[*_~#>]+"#, with: " ", options: .regularExpression)
+        cleaned = cleaned.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return [] }
+        let limited = String(cleaned.prefix(1600))
+        var sentences: [String] = []
+        limited.enumerateSubstrings(in: limited.startIndex..<limited.endIndex, options: .bySentences) { sub, _, _, _ in
+            if let s = sub?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+                sentences.append(s)
+            }
+        }
+        if sentences.isEmpty { sentences = [limited] }
+        var chunks: [String] = []
+        var current = ""
+        for part in sentences {
+            if part.count > maxChunk {
+                if !current.isEmpty { chunks.append(current); current = "" }
+                var buf = ""
+                for word in part.split(separator: " ") {
+                    let candidate = buf.isEmpty ? String(word) : "\(buf) \(word)"
+                    if candidate.count > maxChunk && !buf.isEmpty {
+                        chunks.append(buf)
+                        buf = String(word)
+                    } else {
+                        buf = candidate
+                    }
+                }
+                if !buf.isEmpty { chunks.append(buf) }
+            } else if current.isEmpty {
+                current = part
+            } else if current.count + 1 + part.count <= maxChunk && current.count < 65 {
+                current += " " + part
+            } else {
+                chunks.append(current)
+                current = part
+            }
+        }
+        if !current.isEmpty { chunks.append(current) }
+        return chunks
+    }
+
+    /// Short, natural spoken summary for automatic J.A.R.V.I.S. readout of long or code-heavy replies.
+    static func digest(_ text: String, language: DictationLanguage, maxChars: Int = 240) -> String {
+        let hadCode = text.contains("```")
+        var prose = text.replacingOccurrences(of: #"```[\s\S]*?```"#, with: " ", options: .regularExpression)
+        prose = prose.replacingOccurrences(of: #"`([^`]+)`"#, with: "$1", options: .regularExpression)
+        prose = prose.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
+        prose = prose.replacingOccurrences(of: #"(?m)^\s*[-*•]\s+"#, with: "", options: .regularExpression)
+        prose = prose.replacingOccurrences(of: #"[*_~#>]+"#, with: " ", options: .regularExpression)
+        prose = prose.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prose.isEmpty else {
+            return language == .english ? "Done. The code and details are on screen." : "Listo. Tienes el código y el detalle en pantalla."
+        }
+        if !hadCode && prose.count <= maxChars + 40 {
+            return prose
+        }
+        var sentences: [String] = []
+        prose.enumerateSubstrings(in: prose.startIndex..<prose.endIndex, options: .bySentences) { sub, _, _, stop in
+            if let s = sub?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+                sentences.append(s)
+                if sentences.count >= 2 || sentences.joined(separator: " ").count >= maxChars {
+                    stop = true
+                }
+            }
+        }
+        var summary = sentences.isEmpty ? String(prose.prefix(maxChars)) : sentences.joined(separator: " ")
+        if summary.count > maxChars + 30 {
+            summary = String(summary.prefix(maxChars)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !summary.hasSuffix(".") && !summary.hasSuffix("?") && !summary.hasSuffix("!") { summary += "." }
+        }
+        let suffix = language == .english ? "Full details are on screen." : "Tienes el detalle completo en pantalla."
+        return "\(summary) \(suffix)"
+    }
+}
+
+enum SpokenThreadMatcher {
+    enum MatchResult {
+        case selected(Conversation, instruction: String?)
+        case narrowed([Conversation])
+        case none
+    }
+
+    private static let numberWords: [String: String] = [
+        "cero": "0", "uno": "1", "una": "1", "dos": "2", "tres": "3", "cuatro": "4",
+        "cinco": "5", "seis": "6", "siete": "7", "ocho": "8", "nueve": "9", "diez": "10",
+        "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+        "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10",
+    ]
+    private static let ignoredWords: Set<String> = [
+        "el", "la", "lo", "los", "las", "de", "del", "en", "con", "era", "opcion", "quiero",
+        "por", "favor", "version", "hilo", "conversacion", "abre", "abreme", "pon", "ponme",
+        "entra", "vamos", "al", "a", "numero", "the", "an", "in", "on", "with", "please",
+        "option", "number", "thread", "conversation", "open", "resume",
+    ]
+
+    static func normalizeVersions(_ raw: String) -> String {
+        var text = raw.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "es-ES"))
+        let parts = text.split(whereSeparator: { $0.isWhitespace }).map { word -> String in
+            let trimmed = word.trimmingCharacters(in: CharacterSet.punctuationCharacters.subtracting(CharacterSet(charactersIn: ".")))
+            if trimmed == "punto" || trimmed == "point" || trimmed == "dot" { return "." }
+            return numberWords[trimmed] ?? String(word)
+        }
+        text = parts.joined(separator: " ")
+        // Collapse spaced dot sequences between digits ("1 . 5 . 1" -> "1.5.1")
+        while let range = text.range(of: #"(\d)\s*\.\s*(\d)"#, options: .regularExpression) {
+            let collapsed = text[range].replacingOccurrences(of: " ", with: "")
+            if collapsed == String(text[range]) { break }
+            text.replaceSubrange(range, with: collapsed)
+        }
+        return text
+    }
+
+    static func versionKeys(in text: String) -> Set<String> {
+        let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "es-ES"))
+        guard let regex = try? NSRegularExpression(pattern: #"(?:^|[^\p{L}\p{N}])v?(\d+(?:\.\d+)+)(?=$|[^\p{L}\p{N}])"#) else {
+            return []
+        }
+        let ns = folded as NSString
+        var keys = Set<String>()
+        for match in regex.matches(in: folded, range: NSRange(location: 0, length: ns.length)) {
+            let ver = ns.substring(with: match.range(at: 1))
+            keys.insert(ver)
+            keys.insert(ver.replacingOccurrences(of: ".", with: ""))
+        }
+        return keys
+    }
+
+    private static func rowTokens(_ row: Conversation) -> Set<String> {
+        let label = row.title + " " + row.provider.name + " " + row.projectName
+        let folded = label.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "es-ES"))
+        var tokens = Set(folded.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+        for tok in Array(tokens) {
+            if tok.hasPrefix("v"), tok.count > 1, tok.dropFirst().allSatisfy(\.isNumber) {
+                tokens.insert(String(tok.dropFirst()))
+            }
+        }
+        tokens.formUnion(versionKeys(in: label))
+        return tokens
+    }
+
+    static func match(spoken raw: String, rows: [Conversation], allCandidates: [Conversation]) -> MatchResult {
+        if let direct = matchCore(spoken: raw, rows: rows, allCandidates: allCandidates, instruction: nil) {
+            return direct
+        }
+        // Try splitting "<thread reference> [, / y / and / para / to] <follow-up instruction>"
+        let splitPatterns = [
+            #",\s+"#,
+            #"\s+(?:y|and)\s+"#,
+            #"\s+(?:para|to)\s+"#,
+        ]
+        for pattern in splitPatterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
+            let ns = raw as NSString
+            let matches = regex.matches(in: raw, range: NSRange(location: 0, length: ns.length))
+            for m in matches {
+                let left = ns.substring(to: m.range.location).trimmingCharacters(in: .whitespacesAndNewlines)
+                let right = ns.substring(from: m.range.location + m.range.length).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !left.isEmpty, right.count >= 3 else { continue }
+                if case .selected(let row, _)? = matchCore(spoken: left, rows: rows, allCandidates: allCandidates, instruction: right) {
+                    return .selected(row, instruction: right)
+                }
+            }
+        }
+        return .none
+    }
+
+    private static func matchCore(spoken raw: String, rows: [Conversation],
+                                  allCandidates: [Conversation], instruction: String?) -> MatchResult? {
+        let normalized = normalizeVersions(raw)
+        let versions = versionKeys(in: normalized)
+        let rawTokens = normalized.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "." }).map(String.init)
+
+        // 1. Ordinals ("primera", "la 2", "second", etc.)
+        let ordinals = [["first", "primero", "primera", "uno", "1"],
+                        ["second", "segundo", "segunda", "dos", "2"],
+                        ["third", "tercero", "tercera", "tres", "3"],
+                        ["fourth", "cuarto", "cuarta", "4"], ["fifth", "quinto", "quinta", "5"]]
+        let ordinalWords = rawTokens.filter { !ignoredWords.contains($0) }
+        if ordinalWords.count == 1, let word = ordinalWords.first, !word.contains("."),
+           let index = ordinals.firstIndex(where: { $0.contains(word) }), rows.indices.contains(index) {
+            return .selected(rows[index], instruction: instruction)
+        }
+
+        // 2. Version-first matching ("la 1.5.1" -> matches "v1.5.1", "1.5.1 release", etc.)
+        if !versions.isEmpty {
+            let extraWords = Set(rawTokens.flatMap { tok -> [String] in
+                if tok.contains(".") { return [] }
+                let cleaned = tok.hasPrefix("v") && tok.count > 1 && tok.dropFirst().allSatisfy(\.isNumber) ? String(tok.dropFirst()) : tok
+                return ignoredWords.contains(cleaned) ? [] : [cleaned]
+            })
+            let hits = allCandidates.filter { row in
+                let rt = rowTokens(row)
+                return !versions.isDisjoint(with: rt) && extraWords.isSubset(of: rt)
+            }
+            if hits.count == 1, let only = hits.first { return .selected(only, instruction: instruction) }
+            let visibleHits = hits.filter { hit in rows.contains { $0.id == hit.id } }
+            if visibleHits.count == 1, let only = visibleHits.first { return .selected(only, instruction: instruction) }
+            if hits.count > 1 { return .narrowed(Array(hits.prefix(5))) }
+        }
+
+        // 3. General token subset matching
+        let plainTokens = normalized.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        let key = Set(plainTokens).subtracting(ignoredWords)
+        guard !key.isEmpty else { return nil }
+        let hits = allCandidates.filter { key.isSubset(of: rowTokens($0)) }
+        if hits.count == 1, let only = hits.first { return .selected(only, instruction: instruction) }
+        let visibleHits = hits.filter { hit in rows.contains { $0.id == hit.id } }
+        if visibleHits.count == 1, let only = visibleHits.first { return .selected(only, instruction: instruction) }
+        if hits.count > 1 && hits.count <= 4 { return .narrowed(hits) }
+        return nil
+    }
+}
+
+struct NativePreviewTurn: Decodable, Equatable {
+    let role: String
+    let text: String
+}
+
+struct GatewayEvent: Decodable, Equatable {
+    let id: String
+    let conversation: String?
+    let status: String
+    var progress: String? = nil
+}
+
+struct DiagnosticReport: Decodable, Equatable {
+    struct GatewayCheck: Decodable, Equatable {
+        let ok: Bool
+        let uptimeSeconds: Int
+        let activeJobs: Int
+        let sseClients: Int
+    }
+    struct EngineCheck: Decodable, Equatable {
+        let ok: Bool
+        let engine: String
+        let model: String?
+        let device: String?
+        let warm: Bool
+    }
+    struct VoiceCheck: Decodable, Equatable {
+        let stt: EngineCheck
+        let tts: EngineCheck
+    }
+    struct ProviderCheck: Decodable, Identifiable, Equatable {
+        let id: String
+        let name: String
+        let ok: Bool
+        let stale: Bool
+        let detail: String
+    }
+    struct CatalogCheck: Decodable, Equatable {
+        let conversations: Int
+        let repositories: Int
+    }
+    let ok: Bool
+    let gateway: GatewayCheck
+    let voice: VoiceCheck
+    let providers: [ProviderCheck]
+    let catalog: CatalogCheck
+    let checkedAt: Double
+}
+
+struct DiagnosticRunResult: Equatable {
+    let rttMs: Int?
+    let report: DiagnosticReport?
+    let linkTitle: String
+    let linkDetail: String
+    let linkOK: Bool
+}
+
+struct ConversationLibrary: Decodable {
+    let conversations: [Conversation]
+    let repositories: [Repository]?
+    let whisper: Bool?
+    let stt: VoiceEngineInfo?
+    let tts: VoiceEngineInfo?
+    let antigravityAcp: Bool?
+}
+
 struct RoutePlan: Decodable {
-    enum Action: String, Decodable { case resume, new, choose }
+    enum Action: String, Decodable { case resume, new, choose, browse, open, report }
     let action: Action
     let conversation: Conversation?
     let choices: [Conversation]?
@@ -82,6 +489,39 @@ struct RoutePlan: Decodable {
     let persona: Persona?
     let provider: Provider?
     let title: String?
+    var instruction: String? = nil
+    var watch: Bool? = nil
+    var projectName: String? = nil
+    var repository: String? = nil
+    var openOnly: Bool? = nil
+    var model: String? = nil
+    var effort: String? = nil
+}
+
+struct ComputerSpeechPause {
+    enum State: Equatable { case listening, finished, noSpeech }
+    private var voicedFrames = 0
+    private var firstSpeech: TimeInterval?
+    private var lastSpeech: TimeInterval?
+    var hasSpoken: Bool { lastSpeech != nil }
+
+    mutating func update(power: Float, time: TimeInterval) -> State {
+        if power >= -48 {
+            voicedFrames += 1
+            if voicedFrames >= 3 || lastSpeech != nil {
+                if firstSpeech == nil { firstSpeech = time }
+                lastSpeech = time
+            }
+        } else {
+            voicedFrames = 0
+        }
+        if let lastSpeech {
+            let speechSpan = lastSpeech - (firstSpeech ?? lastSpeech)
+            let threshold: TimeInterval = speechSpan >= 1.2 ? 1.05 : 1.8
+            return time - lastSpeech >= threshold ? .finished : .listening
+        }
+        return time >= 9 ? .noSpeech : .listening
+    }
 }
 
 struct Ticket: Decodable, Identifiable {
@@ -104,6 +544,8 @@ struct Ticket: Decodable, Identifiable {
     let error: String?
     let fast: Int
     let conversation: String?
+    let seen: Int?
+    let progress: String?
 
     var isPending: Bool { status == "queued" || status == "running" }
     var decisionText: String? {
@@ -121,20 +563,41 @@ struct Ticket: Decodable, Identifiable {
         let fields: [String?] = [
             service, model, effort, fast == 1 ? "Turbo requested" : nil,
             reroutedModel.map { "Codex switched to \($0)" }, decisionText,
-            usage.map { "\($0.formatted()) tokens processed" },
-            inputTokens.map { "\($0.formatted()) input" },
-            outputTokens.map { "\($0.formatted()) output" },
-            cachedInput.map { "\($0.formatted()) cached" },
             quotaAtStart.map { "\(Int($0.rounded()))% usage allowance at start" },
-            durationMs.map { "\(($0 / 1000).formatted()) s" },
         ]
         return fields.compactMap { $0 }.joined(separator: " · ")
+    }
+    var consumptionText: String? {
+        guard !isPending else { return nil }
+        let duration = durationMs.map { milliseconds in
+            milliseconds < 1000
+                ? "\(milliseconds.formatted()) ms"
+                : "\((Double(milliseconds) / 1000).formatted(.number.precision(.fractionLength(0...1)))) s"
+        }
+        let total: String?
+        if usage == 0 && model == nil {
+            total = "Local · 0 tokens"
+        } else if let usage {
+            total = "\(usage.formatted()) tokens"
+        } else if model != nil && inputTokens == nil && outputTokens == nil && cachedInput == nil {
+            total = "Token usage unavailable"
+        } else {
+            total = nil
+        }
+        let fields = [
+            duration, total,
+            inputTokens.map { "\($0.formatted()) input" },
+            outputTokens.map { "\($0.formatted()) output" },
+            cachedInput.map { "\($0.formatted()) cached input" },
+        ].compactMap { $0 }
+        return fields.isEmpty ? nil : fields.joined(separator: " · ")
     }
     var statusText: String {
         switch status {
         case "queued": return "Queued"
         case "running": return "Running"
         case "completed": return "Completed"
+        case "cancelled": return "Cancelled"
         case "interrupted": return "Unconfirmed"
         default: return "Needs attention"
         }
@@ -147,7 +610,6 @@ struct Quota: Decodable, Identifiable {
         let remaining: Double
         let resetsAt: Double
         var id: String { label }
-        var title: String { label == "WEEK" ? "Week" : "5 hours" }
     }
     let provider: String
     let windows: [Window]
@@ -185,6 +647,29 @@ struct ParsedSpeech {
     let fast: Bool
 
     private static let edges = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+    static func routerGreeting(_ value: String) -> String? {
+        let pattern = #"^[¡¿\s]*(?:hola|hello|hey|hi)[\s,]+(?:matt?|m[.\s]+a[.\s]+t[.\s]+t)\b"#
+        guard let match = value.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        return String(value[match.upperBound...]).trimmingCharacters(in: edges)
+    }
+
+    static func isDismissal(_ value: String) -> Bool {
+        let folded = clean(value)
+        let dismissals: Set<String> = [
+            "nada", "nada mas", "eso es todo", "gracias", "muchas gracias", "listo", "ya esta",
+            "vale", "vale gracias", "perfecto gracias", "de momento nada", "ahora nada",
+            "nothing", "nothing else", "thats all", "that s all", "thanks", "thank you",
+            "all good", "never mind", "nevermind", "stop", "cancela", "cancel",
+        ]
+        return dismissals.contains(folded)
+    }
+
+    static func renameTitle(_ value: String) -> String? {
+        let pattern = #"^[¡¿\s]*(?:a este(?: hilo)? ll[aá]malo|renombra (?:este|el) hilo como|call this(?: thread)?|rename this thread to)\s+"#
+        guard let match = value.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        let title = String(value[match.upperBound...]).trimmingCharacters(in: edges)
+        return title.isEmpty ? nil : title
+    }
     private static func clean(_ value: String) -> String {
         value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "es-ES"))
             .trimmingCharacters(in: edges)
@@ -197,7 +682,7 @@ struct ParsedSpeech {
         var persona = initial
         var longest: Range<String.Index>?
         for candidate in Persona.allCases {
-            let aliases = [candidate.name, names[candidate.rawValue]].compactMap { $0 }
+            let aliases = candidate.recognitionNames + [names[candidate.rawValue]].compactMap { $0 }
             for name in aliases {
                 let escaped = NSRegularExpression.escapedPattern(for: name)
                 let greeting = #"^[¡¿\s]*(?:hola|hello|hey|hi)[\s,;:]+\#(escaped)(?![\p{L}\p{N}_])"#
@@ -231,7 +716,7 @@ struct Credentials: Codable {
     let url: URL
     let token: String
 
-    init(address: String, token: String) throws {
+    static func privateURL(_ address: String) throws -> URL {
         let value = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let parts = URLComponents(string: value), let url = parts.url,
               parts.scheme == "https", let host = parts.host?.lowercased(),
@@ -240,12 +725,34 @@ struct Credentials: Codable {
               parts.path.isEmpty || parts.path == "/" else {
             throw JarvisError(message: "Use the private Tailscale HTTPS address, without a path.")
         }
+        return url
+    }
+
+    init(address: String, token: String) throws {
+        let url = try Self.privateURL(address)
         let key = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard key.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
             throw JarvisError(message: "Check your computer pairing code.")
         }
         self.url = url
         self.token = key
+    }
+}
+
+struct PairingLink {
+    let url: URL
+    let ticket: String
+
+    init(_ raw: String) throws {
+        guard var parts = URLComponents(string: raw), parts.path == "/pair",
+              let value = parts.fragment,
+              value.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
+            throw JarvisError(message: "Scan the QR shown by Pair M.A.T.T. on your computer.")
+        }
+        parts.path = ""
+        parts.fragment = nil
+        url = try Credentials.privateURL(parts.string ?? "")
+        ticket = value
     }
 }
 

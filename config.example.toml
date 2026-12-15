@@ -1,0 +1,85 @@
+# Example M.A.T.T. gateway configuration
+# Copy to ~/.local/state/matt/config.toml (mode 0600) or run:
+#   python3 -B -m gateway.setup_wizard
+# All sections are optional; sensible defaults are used when omitted.
+
+[server]
+port = 8794
+quota_url = "http://127.0.0.1:8787/snapshot"
+apns_topic = "com.tonirod.jarvispersonal"
+# router_command = ["python3", "-B", "/home/you/litellm/ai_route.py"]
+# codex_binary = "/home/you/.local/bin/codex"
+
+[workspaces]
+# Leave out or comment any workspace you do not use; only "jarvis" is always active.
+# jarvis = "~/.local/state/matt/workspace"
+# roberto = "~/code/BuildApp/BuildApp_monorepo"
+# trading = "~/code/Trading/MTM_Trading"
+# rato = "~/code/Cool_Projects/rato-al-sol"
+
+[voice]
+# Hardware profile: "auto" | "minimal" | "lite" | "balanced" | "studio"
+profile = "auto"
+
+[voice.stt]
+# backend: "auto" (prefers faster-whisper if installed, else whisper-cpp),
+#          "faster-whisper", "whisper-cpp", or "none"
+backend = "auto"
+# model: "small" (Lite CPU), "large-v3-turbo" (Balanced INT8 / Studio FP16)
+model = "large-v3-turbo"
+# Optional: reuse an already downloaded local faster-whisper directory (0 GB duplicated)
+# model_path = "/path/to/local/whisper-model-dir"
+# device: "auto" (CUDA when available, else CPU), "cuda", or "cpu"
+device = "auto"
+# compute_type: "int8" (4-8 GB VRAM or CPU), "float16" (12+ GB VRAM e.g. RTX 5070 Ti)
+compute_type = "int8"
+idle_unload_seconds = 300
+
+[voice.tts]
+# backend: "auto" (prefers qwen3 -> kokoro -> piper), "qwen3", "kokoro", "piper", or "none"
+backend = "auto"
+qwen3_model = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
+# Optional: reuse an already downloaded local Qwen3-TTS directory
+# qwen3_model_path = "/path/to/local/qwen3-tts-dir"
+idle_unload_seconds = 300
+speed = 1.05
+
+[voice.tts.voices.es]
+jarvis = "em_alex"
+roberto = "em_santa"
+trading = "em_alex"
+rato = "ef_dora"
+
+[voice.tts.voices.en]
+jarvis = "bm_george"
+roberto = "am_michael"
+trading = "bm_daniel"
+rato = "af_heart"
+
+[voice.tts.piper_voices]
+es = "es_ES-davefx-medium.onnx"
+en = "en_US-lessac-medium.onnx"
+
+[local_ai]
+# VRAM coordination policy: "sierra_safe" (default) | "balanced_gpu" | "studio_max"
+vram_mode = "sierra_safe"
+vram_headroom_mb = 4096
+# Optional bridge to a local AI studio server (e.g., localhost FastAPI + Hermes)
+# bridge_url = "http://127.0.0.1:19866"
+# bridge_via_windows = true
+# results_dir = "/path/to/local/Resultados"
+# Optional Capa 1 instant local CPU model (0 MB VRAM, e.g., Qwen3-0.6B GGUF via llama-server)
+fast_llm_enabled = true
+# fast_llm_model = "/path/to/Qwen3-0.6B-Q4_K_M.gguf"
+# fast_llm_server = "/path/to/llama-server"
+fast_llm_threads = 8
+fast_llm_idle_unload_seconds = 600
+# Optional local MiniLM ONNX embeddings folder
+# embeddings_path = "/path/to/minilm-dir"
+
+[antigravity]
+enabled = true
+# binary = "/home/you/.local/bin/agy"
+# Non-trading personas allowed edits via Antigravity ACP (trading is ALWAYS read-only)
+allow_edits_personas = []
+# default_model = "gemini-4-neon-high"

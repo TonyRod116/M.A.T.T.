@@ -1,3 +1,4 @@
+import fcntl
 import hashlib
 import json
 import re
@@ -16,6 +17,8 @@ from gateway.claude import included_only
 from gateway.catalog import claude_projects, project_for
 from gateway.codex import AgentUnavailable, Codex, Completion, Disconnected, UnconfirmedTurn, ordinary_usage_available
 from gateway.conversations import Session, resolve
+from gateway.push import notification_payload
+from gateway.semantic_selector import pick_candidate
 from gateway.server import Decision, Gateway, Paths, Store, handler, load_quotas, normalize_quotas, plan_request, read_gemini_quota, route, state_directory
 
 
@@ -41,6 +44,157 @@ class FakeAgent:
 
 
 class PilotHTTP(unittest.TestCase):
+    def test_document_requests_follow_the_profile_without_using_a_model(self):
+        searches = [
+            ("trading", "Búscame el DOI 10.2307/1913210", "10.2307/1913210", "Fuente de Forge"),
+            ("roberto", "Busca el CTE DB-SI", "CTE DB-SI", "Documento del CTE"),
+        ]
+        for persona, phrase, reference, answer in searches:
+            with self.subTest(persona=persona), patch(
+                "gateway.server.document_reference", return_value=answer, create=True,
+            ) as lookup:
+                reply = self.finished(self.submit(persona, phrase))
+                self.assertEqual((reply["status"], reply["usage"], reply["answer"]),
+                                 ("completed", 0, answer))
+                lookup.assert_called_once_with(persona, reference)
+                lookup.reset_mock()
+                address = "Dalio" if persona == "trading" else "Roberto"
+                code, report = self.request("POST", "/v1/resolve", {
+                    "text": f"Hola {address}, {phrase}", "speak": True,
+                })
+                self.assertEqual((code, report), (200, {"action": "report", "prompt": answer}))
+                lookup.assert_called_once_with(persona, reference)
+        self.assertEqual(self.calls, [])
+
+    def test_explicit_new_voice_thread_opens_blank_or_keeps_only_the_actual_task(self):
+        phrase = "Hola Dalio, quiero que me empieces una nueva conversación"
+        def route_phrase(text):
+            status, plan = self.request("POST", "/v1/resolve", {"text": text, "speak": True})
+            self.assertEqual(status, 200)
+            return plan
+        empty = route_phrase(phrase)
+        self.assertEqual((empty["action"], empty["persona"], empty["provider"], empty["openOnly"]),
+                         ("new", "trading", "openai", True))
+        work = route_phrase(phrase + ", y dime qué significa OR30.")
+        self.assertEqual((work["action"], work["instruction"]), ("new", "dime qué significa OR30."))
+        self.assertEqual(self.calls, [])
+
+    def test_spoken_model_and_effort_change_stays_in_the_same_thread(self):
+        ident, native, other = (str(uuid.uuid4()) for _ in range(3))
+        self.gateway.store.add_conversation(ident, "trading", "Primary", "openai", native)
+        self.gateway.store.add_conversation(other, "trading", "Other", "openai")
+        status, plan = self.request("POST", "/v1/resolve", {
+            "text": "Cámbiame el modelo a Astra 6.2 y sube el esfuerzo a alto", "focus": ident,
+        })
+        self.assertEqual((status, plan["action"], plan["conversation"]["id"]), (200, "resume", ident))
+        job = str(uuid.uuid4())
+        self.request("POST", "/v1/jobs", {
+            "id": job, "persona": "trading", "text": plan["instruction"], "fast": False,
+            "conversation": ident,
+        })
+        reply = self.finished(job)
+        self.assertEqual((reply["status"], reply["usage"]), ("completed", 0))
+        self.assertEqual(self.calls, [])
+        row = self.gateway.store.conversation(ident)
+        self.assertEqual((row["thread"], row["model_override"], row["effort_override"]),
+                         (native, "gpt-6.2-astra", "high"))
+        self.assertIsNone(self.gateway.store.conversation(other)["model_override"])
+        self.gateway.decide_codex = Mock(return_value=Decision("gpt-6.2-astra", "high"))
+        self.gateway.run(job, "trading", "Explain the documentation", False, ident)
+        self.gateway.decide_codex.assert_called_once_with(self.paths.trading, "Explain the documentation", False,
+                                                         model="gpt-6.2-astra", effort="high")
+
+    def test_explicit_claude_model_and_effort_survive_new_empty_thread(self):
+        self.gateway.resume_claude = Mock(return_value=Completion("Done"))
+        speech = {"text": "Hola Dalio, quiero empezar una nueva conversación con Claude Ops 5.5 High",
+                  "speak": True, "voiceControls": True}
+        status, plan = self.request("POST", "/v1/resolve", speech)
+        self.assertEqual((status, plan["action"], plan["provider"], plan["model"], plan["effort"], plan["openOnly"]),
+                         (200, "new", "claude", "claude-opus-5-5", "high", True))
+        ident = str(uuid.uuid4())
+        payload = {"id": ident, **{key: plan[key] for key in ("persona", "title", "provider", "model", "effort")}}
+        self.assertEqual(self.request("POST", "/v1/conversations", {**payload, "provider": "openai"})[0], 400)
+        created = self.request("POST", "/v1/conversations", payload)
+        self.assertEqual(created[0], 201)
+        self.assertEqual(self.request("POST", "/v1/conversations", payload), created)
+        self.assertEqual(self.gateway.store.conversation_history(ident), [])
+        self.assertEqual((created[1]["model_override"], created[1]["effort_override"]), (plan["model"], "high"))
+        self.gateway.resume_claude.assert_not_called()
+        self.gateway.quotas = lambda: [{"provider": "claude", "observed_at": time.time(),
+                                        "windows": [{"label": label, "remaining": 61} for label in ("5H", "WEEK")]}]
+        job = str(uuid.uuid4())
+        self.request("POST", "/v1/jobs", {
+            "id": job, "persona": "trading", "text": "Explain the repository documentation", "fast": False,
+            "conversation": ident,
+        })
+        reply = self.finished(job)
+        self.assertEqual((reply["status"], reply["model"], reply["effort"]), ("completed", plan["model"], "high"))
+        self.assertEqual(self.gateway.resume_claude.call_args.args[1:3], (plan["model"], "high"))
+        self.assertEqual(self.gateway.store.conversation(ident)["thread"], ident)
+        self.assertEqual(self.calls, [])
+        _, unsupported = self.request("POST", "/v1/resolve", {**speech, "text": speech["text"].replace("5.5", "5.6")})
+        self.assertEqual(unsupported["action"], "report")
+        _, unsupported_model = self.request("POST", "/v1/resolve", {
+            **speech, "text": "Hola Dalio abre una nueva conversación con GPT 7",
+        })
+        self.assertEqual(unsupported_model["action"], "report")
+        _, legacy = self.request("POST", "/v1/resolve", {**speech, "voiceControls": False})
+        self.assertEqual(legacy["action"], "report")
+    def test_slow_provider_discovery_does_not_block_the_cached_phone_inbox(self):
+        from gateway.catalog import SessionCatalog
+        catalog = SessionCatalog(self.gateway.store.file.parent, self.paths, None)
+        self.gateway.catalog = catalog
+        saved = str(uuid.uuid4())
+        self.gateway.store.add_conversation(saved, "trading", "Saved thread", "openai")
+        started, release = threading.Event(), threading.Event()
+        def delayed():
+            started.set()
+            release.wait(8)
+            return []
+        with patch.object(catalog, "codex_sessions", side_effect=delayed) as scan:
+            try:
+                status, inbox = self.request("GET", "/v1/conversations")
+                self.assertEqual(status, 200)
+                self.assertIn(saved, [row["id"] for row in inbox["conversations"]])
+                self.assertTrue(started.wait(2))
+                self.assertEqual(self.request("GET", "/v1/conversations/all")[0], 200)
+                scan.assert_called_once()
+            finally:
+                release.set()
+                self.assertTrue(catalog.lock.acquire(timeout=4))
+                catalog.lock.release()
+
+    def test_pairing_ticket_is_private_single_use_and_expires(self):
+        from gateway.pairing import issue
+        state = self.gateway.store.file.parent
+        origin = "https://computer.example.ts.net:9443"
+        def claim(link, source=None):
+            return self.request("POST", "/v1/pair", {"ticket": link.split("#")[1]},
+                                authenticated=False, origin=source)
+        first, _ = issue(state, origin)
+        second, _ = issue(state, origin)
+        self.assertEqual(claim(first)[0], 403)
+        self.assertEqual(claim(second, "https://unrelated.example")[0], 403)
+        status, response = claim(second, origin)
+        self.assertEqual(status, 200)
+        credential = response["token"]
+        self.assertNotEqual(credential, self.token)
+        client = HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            client.request("GET", "/v1/status", headers={"Authorization": "Bearer " + credential})
+            with client.getresponse() as result:
+                self.assertEqual(result.status, 200)
+        finally:
+            client.close()
+        self.assertEqual(claim(second)[0], 403)
+        third, expires = issue(state, origin)
+        with patch("gateway.pairing.time.time", return_value=expires):
+            self.assertEqual(claim(third)[0], 403)
+        last, _ = issue(state, origin)
+        status, response = claim(last)
+        self.assertEqual(status, 200)
+        self.assertNotEqual(response["token"], credential)
+
     def setUp(self):
         state = TemporaryDirectory()
         self.addCleanup(state.cleanup)
@@ -56,11 +210,67 @@ class PilotHTTP(unittest.TestCase):
         self.token = "a" * 43
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler(self.gateway, self.token))
         self.port = server.server_port
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
         self.addCleanup(thread.join)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
+
+    def test_only_the_paired_phone_can_upload_bounded_audio_without_creating_a_job(self):
+        whisper = Mock()
+        whisper.available.return_value = True
+        whisper.transcribe.return_value = {"language": "en", "text": "Open the pilot thread."}
+        self.gateway.whisper = whisper
+
+        def upload(mime, audio, authorization):
+            client = HTTPConnection("127.0.0.1", self.port, timeout=5)
+            headers = {"Content-Type": mime}
+            if authorization:
+                headers["Authorization"] = "Bearer " + self.token
+            try:
+                client.request("POST", "/v1/transcribe", audio, headers)
+                with client.getresponse() as response:
+                    return response.status, json.load(response)
+            finally:
+                client.close()
+
+        audio = b"sample" * 100
+        self.assertEqual(upload("audio/wav", audio, False)[0], 401)
+        self.assertEqual(upload("application/json", audio, True)[0], 400)
+        self.assertEqual(upload("audio/wav", b"no", True)[0], 400)
+        whisper.transcribe.assert_not_called()
+        self.assertEqual(upload("audio/wav", audio, True), (200, whisper.transcribe.return_value))
+        whisper.transcribe.assert_called_once_with(audio)
+        self.assertEqual(self.gateway.store.recent("jarvis"), [])
+        self.assertEqual(self.request("GET", "/v1/status")[1]["whisper"], True)
+
+    def test_paired_phone_can_open_a_thread_in_a_discovered_repository(self):
+        from gateway.catalog import SessionCatalog
+        home = self.gateway.store.file.parent
+        root = home / "code" / "Side Project"
+        root.mkdir(parents=True)
+        (root / ".git").mkdir()
+        catalog = SessionCatalog(home, self.paths, None)
+        self.gateway.catalog = catalog
+        with patch.object(catalog, "refresh"):
+            status, inbox = self.request("GET", "/v1/conversations/all")
+            self.assertEqual(status, 200)
+            repo, = inbox["repositories"]
+            self.assertEqual(set(repo), {"id", "name", "persona"})
+            speech = {"text": "Abre un hilo nuevo en Side Project con Codex sobre la portada", "speak": True}
+            _, legacy_route = self.request("POST", "/v1/resolve", speech)
+            self.assertEqual(legacy_route["action"], "browse")
+            _, route = self.request("POST", "/v1/resolve", {**speech, "createInRepo": True})
+            self.assertEqual((route["action"], route["repository"]), ("new", repo["id"]))
+            value = {"id": str(uuid.uuid4()), "persona": "jarvis", "provider": "openai",
+                     "title": "Investigate the homepage", "repository": repo["id"]}
+            status, row = self.request("POST", "/v1/conversations", value)
+            self.assertEqual((status, row["project"]), (201, "Side Project"))
+            self.assertNotIn("cwd", row)
+            self.assertEqual(self.request("POST", "/v1/conversations", value), (201, row))
+            self.assertEqual(self.gateway.conversation_directory(self.gateway.store.conversation(row["id"]), "jarvis"), root)
+            self.assertEqual(self.request("POST", "/v1/conversations", {**value, "repository": str(uuid.uuid4())})[0], 400)
+            self.assertEqual(self.request("POST", "/v1/conversations", {**value, "persona": "roberto"})[0], 400)
 
     def request(self, method, path, body=None, authenticated=True, origin=None):
         headers = {"Content-Type": "application/json"}
@@ -99,6 +309,107 @@ class PilotHTTP(unittest.TestCase):
         self.assertEqual(self.request("POST", "/v1/jobs", {
             "id": ident, "persona": "roberto", "text": "hola", "fast": False, "cwd": "/tmp",
         })[0], 400)
+        self.assertEqual(self.calls, [])
+
+    def test_full_library_keeps_old_threads_and_orders_activity(self):
+        ids = [str(uuid.uuid4()) for _ in range(260)]
+        for index, ident in enumerate(ids, 1):
+            self.gateway.store.add_conversation(ident, "roberto", f"Topic {index}", "openai", updated=index)
+        undated = str(uuid.uuid4())
+        self.gateway.store.add_conversation(undated, "roberto", "Undated", "openai", updated=0)
+        code, result = self.request("GET", "/v1/conversations/all")
+        self.assertEqual(code, 200)
+        self.assertEqual([row["id"] for row in result["conversations"]], list(reversed(ids)) + [undated])
+        self.assertEqual(self.request("GET", "/v1/conversations/all", authenticated=False)[0], 401)
+
+    def test_conversation_commands_stay_local_and_rename_survives_catalog_refresh(self):
+        ident, thread = str(uuid.uuid4()), str(uuid.uuid4())
+        self.gateway.store.add_conversation(ident, "roberto", "Original title", "openai", thread, "/fixture", 100)
+        for command, expected in (("/rename Apple login notes", "Renamed to Apple login notes in M.A.T.T. Codex rename is unconfirmed."),
+                                  ("/model", "No model has replied to this conversation in M.A.T.T. yet.")):
+            job = str(uuid.uuid4())
+            status, _ = self.request("POST", "/v1/jobs", {
+                "id": job, "persona": "roberto", "text": command, "fast": False, "conversation": ident,
+            })
+            self.assertEqual(status, 202)
+            reply = self.finished(job)
+            self.assertEqual((reply["status"], reply["usage"], reply["answer"]), ("completed", 0, expected))
+        self.gateway.store.add_conversation(ident, "roberto", "Updated provider title", "openai",
+                                            thread, "/fixture", 2_000_000_000)
+        code, result = self.request("GET", f"/v1/conversations/{ident}")
+        self.assertEqual(code, 200)
+        self.assertEqual(result["conversation"]["title"], "Apple login notes")
+        self.assertEqual(self.calls, [])
+
+    def test_explicit_rename_updates_the_verified_native_codex_id_without_a_model_turn(self):
+        ident, thread = str(uuid.uuid4()), str(uuid.uuid4())
+        self.gateway.store.add_conversation(ident, "trading", "AMT 2", "openai", thread=thread)
+        rename = Mock()
+        with patch.object(FakeAgent, "rename_thread", rename, create=True):
+            job = str(uuid.uuid4())
+            code, _ = self.request("POST", "/v1/jobs", {
+                "id": job, "persona": "trading", "text": "/rename AMT principal", "fast": False,
+                "conversation": ident,
+            })
+            self.assertEqual(code, 202)
+            self.assertEqual(self.finished(job)["answer"], "Renamed to AMT principal in M.A.T.T. and Codex.")
+        rename.assert_called_once_with(thread, "AMT principal")
+        self.assertEqual(self.gateway.store.conversation(ident)["thread"], thread)
+        self.assertEqual(self.calls, [])
+
+    def test_apple_notice_is_private_persistent_and_only_for_the_watched_job(self):
+        self.gateway.push = Mock()
+        install, ident, job, other = (str(uuid.uuid4()) for _ in range(4))
+        store = self.gateway.store
+        store.add_conversation(ident, "trading", "Private strategy title", "openai")
+        registration = {"installation": install, "token": "d" * 64, "automatic": False}
+        self.assertEqual(self.request("POST", "/v1/notifications", registration, authenticated=False)[0], 401)
+        self.assertEqual(self.request("POST", "/v1/notifications", registration), (200, {"enabled": True}))
+        store.submit(other, "trading", "Unwatched result", False, ident)
+        store.submit(job, "trading", "Private strategy instructions", False, ident)
+        code, plan = self.request("POST", "/v1/resolve", {
+            "text": "Dalio, avísame cuando termine Private strategy title", "speak": True,
+        })
+        self.assertEqual((code, plan["action"], plan["watch"], plan["conversation"]["id"]), (200, "open", True, ident))
+        code, plan = self.request("POST", "/v1/resolve", {
+            "text": "Notify me when Private strategy title is done", "speak": True, "language": "en",
+        })
+        self.assertEqual((code, plan["action"], plan["watch"], plan["conversation"]["id"]), (200, "open", True, ident))
+        watch = {"installation": install, "conversation": ident}
+        self.assertEqual(self.request("POST", "/v1/notifications/watch", watch), (200, {"watching": True}))
+        self.assertEqual(self.request("POST", "/v1/notifications/watch", watch), (200, {"watching": True}))
+        completion = Completion("Private model result", usage=725)
+        for current in (other, job, job):
+            store.set_job(current, "completed", completion=completion)
+        restarted = Store(store.file)
+        item, = restarted.notification_batch()
+        self.assertEqual((item["installation"], item["job"], item["conversation"]), (install, job, ident))
+        payload = notification_payload(item)
+        self.assertEqual((payload["job"], payload["conversation"]), (job, ident))
+        self.assertNotIn("Private", json.dumps(payload))
+        restarted.notification_result(item, "retry")
+        self.assertEqual(restarted.notification_batch(), [])
+        self.assertEqual(self.request("POST", "/v1/notifications", {"installation": install, "token": None}),
+                         (200, {"enabled": False}))
+        with restarted.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM notification_outbox").fetchone()[0], 0)
+
+    def test_ai_reports_activity_and_records_each_read_reply_without_dispatch(self):
+        ident, running, unread = (str(uuid.uuid4()) for _ in range(3))
+        store = self.gateway.store
+        store.add_conversation(ident, "trading", "AMT 2", "openai")
+        store.submit(running, "trading", "started", False, ident)
+        store.submit(unread, "trading", "completed", False, ident)
+        store.set_job(unread, "completed", completion=Completion("result", usage=725))
+        request = {"text": "¿Qué tengo corriendo y qué tengo pendiente de leer?", "speak": True}
+        _, plan = self.request("POST", "/v1/resolve", request)
+        self.assertEqual(plan["action"], "report")
+        self.assertIn("1 encargo en curso", plan["prompt"])
+        self.assertIn("1 respuesta pendiente", plan["prompt"])
+        self.assertEqual(self.request("POST", "/v1/conversations/seen", {"conversation": ident, "jobs": [unread]}),
+                         (200, {"ok": True}))
+        _, plan = self.request("POST", "/v1/resolve", request)
+        self.assertIn("0 respuestas", plan["prompt"])
         self.assertEqual(self.calls, [])
 
     def test_voice_selects_between_two_threads_in_the_same_project(self):
@@ -169,6 +480,114 @@ class PilotHTTP(unittest.TestCase):
         _, proposed = self.request("POST", "/v1/resolve", request)
         self.assertEqual(proposed["action"], "choose")
         self.assertEqual(proposed["choices"], list(reversed(plan["choices"])))
+        self.assertEqual(self.calls, [])
+
+    def test_project_navigation_keeps_the_existing_library_and_skips_the_model(self):
+        trading = str(uuid.uuid4())
+        buildapp = str(uuid.uuid4())
+        self.gateway.store.add_conversation(trading, "trading", "Validación OR30", "claude")
+        self.gateway.store.add_conversation(buildapp, "roberto", "Login", "openai")
+        self.gateway.suggest = Mock()
+        for utterance, focus in (("Hola Dalio", None), ("Ve al repo Trading", buildapp),
+                                 ("Hola Dalio", trading), ("Open the Trading project", None)):
+            payload = {"text": utterance, "language": "en" if utterance.startswith("Open") else "es"}
+            if focus:
+                payload["focus"] = focus
+            code, plan = self.request("POST", "/v1/resolve", payload)
+            self.assertEqual((code, plan["action"], plan["projects"]), (200, "browse", ["trading"]))
+            self.assertEqual([row["id"] for row in plan["choices"]], [trading])
+        self.gateway.suggest.assert_not_called()
+        self.assertEqual(set(row["id"] for row in self.gateway.store.conversations()), {trading, buildapp})
+        self.assertEqual(self.calls, [])
+
+    def test_model_can_rank_a_scoped_semantic_match_but_only_as_a_choice(self):
+        older = str(uuid.uuid4())
+        newer = str(uuid.uuid4())
+        self.gateway.store.add_conversation(older, "trading", "Validación OR30", "claude", updated=1)
+        self.gateway.store.add_conversation(newer, "trading", "Paridad de datos", "openai", updated=2)
+        self.gateway.store.add_conversation(str(uuid.uuid4()), "roberto", "Sesión inicial", "openai")
+        self.gateway.suggest = Mock(return_value=1)
+        _, plan = self.request("POST", "/v1/resolve", {"text": "Dalio, repasa el rango de apertura"})
+        self.assertEqual((plan["action"], [row["id"] for row in plan["choices"]]),
+                         ("choose", [older, newer]))
+        self.gateway.suggest.assert_called_once()
+        _, options = self.gateway.suggest.call_args.args
+        self.assertEqual([row["id"] for row in options], [newer, older])
+        self.assertEqual(self.calls, [])
+
+    def test_speak_opens_precise_threads_and_keeps_the_instruction_for_that_same_thread(self):
+        amt2, amt20, native = (str(uuid.uuid4()) for _ in range(3))
+        self.gateway.store.add_conversation(amt2, "trading", "Trading - AMT 2", "openai", thread=native)
+        self.gateway.store.add_conversation(amt20, "trading", "Trading - AMT 20", "openai")
+        self.gateway.suggest = Mock(return_value=None)
+
+        def speak(text):
+            code, plan = self.request("POST", "/v1/resolve", {"text": text, "speak": True})
+            self.assertEqual(code, 200)
+            return plan
+
+        for reference in ("AMT 2", "amt dos"):
+            opened = speak("Hola Dalio, sigue por donde íbamos en " + reference)
+            self.assertEqual((opened["action"], opened["conversation"]["id"]), ("open", amt2))
+            self.assertNotIn("instruction", opened)
+        ambiguous = speak("Hola Dalio, sigamos donde estábamos de los AMT")
+        self.assertEqual(ambiguous["action"], "browse")
+        self.assertEqual({row["id"] for row in ambiguous["choices"]}, {amt2, amt20})
+        work = "quiero que pruebes la última estrategia, pero en 2025 ahora"
+        clarification = speak("Hola Dalio, sigamos donde estábamos de los AMT, " + work)
+        self.assertEqual((clarification["action"], clarification["instruction"]), ("choose", work))
+        self.assertEqual(self.gateway.suggest.call_args.args[0], "Hola Dalio, sigamos donde estábamos de los AMT")
+        confirmed = speak("Hola Dalio, sigamos donde estábamos en AMT 2, " + work)
+        self.assertEqual((confirmed["action"], confirmed["instruction"], confirmed["conversation"]["id"]),
+                         ("resume", work, amt2))
+        denied = speak("Hola Dalio, sigamos donde estábamos en AMT 2, no quiero que pruebes nada")
+        self.assertEqual((denied["action"], denied["conversation"]["id"]), ("open", amt2))
+        joined = speak("Hola Dalio, retoma AMT 2 y prueba la última estrategia en 2025")
+        self.assertEqual((joined["action"], joined["instruction"]), ("resume", "prueba la última estrategia en 2025"))
+        self.assertEqual(self.calls, [])
+        status, ticket = self.request("POST", "/v1/jobs", {
+            "id": str(uuid.uuid4()), "persona": "trading", "conversation": confirmed["conversation"]["id"],
+            "text": confirmed["instruction"], "fast": False,
+        })
+        self.assertEqual(status, 202)
+        result = self.finished(ticket["id"])
+        self.assertEqual((result["status"], result["text"], result["conversation"]), ("completed", work, amt2))
+        self.assertEqual(self.calls, [(self.paths.trading, native, False)])
+
+    def test_repo_entry_only_opens_while_entry_plus_prompt_extracts_instruction(self):
+        mm2 = str(uuid.uuid4())
+        mm3 = str(uuid.uuid4())
+        self.gateway.store.add_conversation(mm2, "trading", "AMT MM2", "openai")
+        self.gateway.store.add_conversation(mm3, "trading", "AMT MM3", "openai")
+
+        def speak(text):
+            code, plan = self.request("POST", "/v1/resolve", {"text": text, "language": "es", "speak": True})
+            self.assertEqual(code, 200)
+            return plan
+
+        for phrase in (
+            "quiero ir al repo de amt mm2 de trading",
+            "quiero entrar al repo de amt mm2 de trading",
+            "Hola Dalio, entra al repo AMT MM2",
+        ):
+            opened = speak(phrase)
+            self.assertEqual((opened["action"], opened["conversation"]["id"]), ("open", mm2), phrase)
+            self.assertNotIn("instruction", opened, phrase)
+
+        ambiguous = speak("quiero entrar al repo de los AMT de trading")
+        self.assertEqual(ambiguous["action"], "browse")
+        self.assertNotIn("instruction", ambiguous)
+
+        routed = speak("Hola Dalio, entra al repo AMT MM2 y sigue el trabajo existente")
+        self.assertEqual(
+            (routed["action"], routed["conversation"]["id"], routed["instruction"]),
+            ("resume", mm2, "sigue el trabajo existente"),
+        )
+        analyzed = speak("Hola Dalio, entra al repo AMT MM2 y analiza los resultados")
+        self.assertEqual(
+            (analyzed["action"], analyzed["conversation"]["id"], analyzed["instruction"]),
+            ("resume", mm2, "analiza los resultados"),
+        )
         self.assertEqual(self.calls, [])
 
     def test_other_threads_can_run_and_a_cut_blocks_the_already_queued_follow_up(self):
@@ -278,6 +697,37 @@ class PilotHTTP(unittest.TestCase):
 
 
 class QuotaAndRouting(unittest.TestCase):
+    def test_pairing_code_can_be_read_while_the_gateway_owns_the_service_lock(self):
+        from gateway.server import main
+        with TemporaryDirectory() as directory:
+            state = Path(directory)
+            code = "x" * 43
+            (state / "device-token").write_text(code)
+            with (state / "lock").open("a") as service_lock:
+                fcntl.flock(service_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with patch("sys.argv", ["matt", "--state", directory, "--show-token"]), \
+                        patch("os.isatty", return_value=True), patch("builtins.print") as output:
+                    main()
+                    output.assert_called_once_with(code)
+
+    def test_semantic_selector_requires_a_strong_unique_match(self):
+        self.assertEqual(pick_candidate([0.228, 0.455, 0.008]), 1)
+        for uncertain in ([0.28, 0.07], [0.8, 0.8], [0.56, 0.51], [float("nan"), 0.2], [0.88]):
+            self.assertIsNone(pick_candidate(uncertain))
+
+    def test_new_assistant_names_route_to_existing_projects(self):
+        projects = ("trading", "rato")
+        rows = [
+            {"id": "trading", "persona": "trading", "provider": "openai", "title": "Review notes"},
+            {"id": "rato", "persona": "rato", "provider": "claude", "title": "Review notes"},
+        ]
+        for name, expected in (("Dalio", "trading"), ("Trading", "trading"),
+                               ("Solete", "rato"), ("Rato al Sol", "rato")):
+            with self.subTest(name=name):
+                result = resolve(f"Hola {name}, retoma Review notes", None, rows, projects)
+                self.assertEqual(result["action"], "resume")
+                self.assertEqual(result["conversation"]["id"], expected)
+
     def test_english_voice_continues_or_clarifies_without_opening_the_wrong_thread(self):
         rows = [
             {"id": "1", "persona": "roberto", "provider": "openai", "title": "Apple login"},
@@ -334,12 +784,40 @@ class QuotaAndRouting(unittest.TestCase):
             discovered, = list(claude_projects(home, {root: "roberto"}))
             self.assertEqual((discovered.persona, discovered.cwd), ("roberto", str(root)))
 
+    def test_discovers_local_repos_and_opens_the_named_project(self):
+        from gateway.catalog import SessionCatalog
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            root = home / "code" / "Apps" / "Weather Lab"
+            root.mkdir(parents=True)
+            (home / "code" / ".git").mkdir()
+            (root / ".git").mkdir()
+            outside = home / "other"
+            outside.mkdir()
+            (outside / ".git").mkdir()
+            (root.parent / "escape").symlink_to(outside, target_is_directory=True)
+            catalog = SessionCatalog(home, Paths(home / "workspace", home / "buildapp"), None)
+            self.assertEqual(catalog.describe(str(root)), ("jarvis", "Weather Lab"))
+            self.assertIsNone(catalog.describe(str(root.parent / "escape")))
+            rows = [
+                {"id": "weather", "persona": "jarvis", "project": "Weather Lab", "provider": "openai", "title": "Forecast API"},
+                {"id": "other", "persona": "jarvis", "project": "Other repo", "provider": "openai", "title": "Forecast API"},
+            ]
+            result = resolve("Sigue con Forecast API en Weather Lab", None, rows, ["jarvis"], speak=True)
+            self.assertEqual((result["action"], result["conversation"]["id"]), ("open", "weather"))
+            self.assertEqual(resolve("Sigue con esta conversación", None, rows, ["jarvis"], speak=True)["action"], "browse")
+
     def test_an_unmatched_continuation_asks_and_explicit_new_uses_its_provider(self):
         only = {"id": "1", "persona": "roberto", "provider": "openai", "title": "Login Android"}
         route = resolve("Sigue con el presupuesto de BuildApp", None, [only], ["jarvis", "roberto"])
         self.assertEqual(route["action"], "choose")
         new = resolve("Abre un hilo nuevo en BuildApp con Claude sobre presupuestos", None, [only], ["jarvis", "roberto"])
         self.assertEqual((new["action"], new["persona"], new["provider"]), ("new", "roberto", "claude"))
+        for utterance in ("No abras un hilo nuevo en BuildApp",
+                          "Compara la conversación nueva de BuildApp con la anterior",
+                          "No necesito un hilo nuevo", "Empecemos de cero con el cálculo",
+                          "Start from scratch and recalculate the balance"):
+            self.assertNotEqual(resolve(utterance, None, [only], ["jarvis", "roberto"])["action"], "new")
 
     def test_existing_state_is_reused_until_the_new_directory_exists(self):
         with TemporaryDirectory() as directory:
@@ -462,6 +940,22 @@ class QuotaAndRouting(unittest.TestCase):
 
 
 class CodexContract(unittest.TestCase):
+    def test_library_discovery_follows_codex_cursors(self):
+        client = Codex("codex", "/work")
+        calls = []
+
+        def call(method, params):
+            calls.append((method, dict(params)))
+            if method == "account/read":
+                return {"account": {"type": "chatgpt"}}
+            if not params.get("cursor"):
+                return {"data": [{"id": "new"}], "nextCursor": "older"}
+            return {"data": [{"id": "old"}]}
+
+        client.call = call
+        self.assertEqual(list(client.list_threads()), [{"id": "new"}, {"id": "old"}])
+        self.assertEqual(calls[-1][1]["cursor"], "older")
+
     def test_subscription_gate_uses_current_ordinary_quota(self):
         now = time.time()
         rate = {"rateLimits": {"primary": {"usedPercent": 12, "resetsAt": now + 500}}}
@@ -501,6 +995,34 @@ class CodexContract(unittest.TestCase):
         self.assertEqual(turn["serviceTierForTurn"], "priority")
         self.assertEqual(turn["sandboxPolicy"], {"type": "readOnly", "networkAccess": False})
         self.assertEqual(turn["approvalsReviewer"], "auto_review")
+
+    def test_usage_receipt_counts_the_current_turn_instead_of_the_latest_request(self):
+        client = Codex("codex", "/work")
+        client.call = Mock(return_value={"turn": {"id": "turn"}})
+
+        def usage_event(total, last, turn="turn"):
+            def counts(values):
+                return dict(zip(
+                    ("totalTokens", "inputTokens", "outputTokens", "cachedInputTokens"),
+                    values, strict=True,
+                ))
+            return {"method": "thread/tokenUsage/updated", "params": {
+                "threadId": "thread", "turnId": turn,
+                "tokenUsage": {"total": counts(total), "last": counts(last)},
+            }}
+
+        first = usage_event((110, 82, 28, 58), (10, 7, 3, 5))
+        second = usage_event((130, 99, 31, 68), (20, 17, 3, 10))
+        client.receive = Mock(side_effect=[
+            first, second, second, first,
+            usage_event((150, 115, 35, 75), (20, 16, 4, 7), turn="other"),
+            {"method": "item/completed", "params": {"threadId": "thread", "turnId": "turn",
+             "item": {"type": "agentMessage", "text": "done"}}},
+            {"method": "turn/completed", "params": {"threadId": "thread",
+             "turn": {"id": "turn", "status": "completed"}}},
+        ])
+        result = client._turn("thread", "model", "medium", False, "example", {})
+        self.assertEqual(result, Completion("done", 30, 15, 24, 6))
 
     def test_lost_socket_after_submit_is_an_unknown_outcome(self):
         client = Codex("codex", "/work")

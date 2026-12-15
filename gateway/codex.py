@@ -140,13 +140,41 @@ class Codex:
         self.deadline = time.monotonic() + 4
         account = self.call("account/read", {"refreshToken": False}).get("account") or {}
         if account.get("type") != "chatgpt":
-            return []
-        return self.call("thread/list", {
+            return
+        params = {
             "limit": 200, "sortKey": "updated_at", "modelProviders": ["openai"],
             "sourceKinds": ["cli", "vscode", "appServer", "exec"], "useStateDbOnly": True,
-        }).get("data", [])
+        }
+        seen = set()
+        while True:
+            self.deadline = time.monotonic() + 4
+            page = self.call("thread/list", params)
+            yield from page.get("data", [])
+            cursor = page.get("nextCursor")
+            if not isinstance(cursor, str) or not cursor or cursor in seen:
+                return
+            seen.add(cursor)
+            params["cursor"] = cursor
 
-    def run(self, *, thread, model, effort, fast, text, remember):
+    def rename_thread(self, thread, title):
+        self.deadline = time.monotonic() + 5
+        account = self.call("account/read", {"refreshToken": False}).get("account") or {}
+        if account.get("type") != "chatgpt":
+            raise AgentUnavailable("Could not verify the Codex account for this rename.")
+        self.call("thread/name/set", {"threadId": thread, "name": title})
+        actual = self.call("thread/read", {"threadId": thread, "includeTurns": False}).get("thread") or {}
+        if actual.get("id") != thread or actual.get("name") != title:
+            raise AgentUnavailable("Codex did not confirm the renamed thread.")
+
+    def run(self, *, thread, model, effort, fast, text, remember, on_progress=None):
+        def emit(step):
+            if on_progress is not None:
+                try:
+                    on_progress(step)
+                except Exception:
+                    pass
+
+        emit("Verifying Codex account & limits…")
         account = self.call("account/read", {"refreshToken": False}).get("account") or {}
         if account.get("type") != "chatgpt":
             raise AgentUnavailable("Connect Codex to your ChatGPT subscription to use Jarvis.")
@@ -158,18 +186,25 @@ class Codex:
             "approvalsReviewer": "auto_review",
         }
         if thread:
+            emit("Resuming Codex thread…")
             self.call("thread/resume", {"threadId": thread, "sandbox": "read-only", **boundary})
         else:
+            emit("Opening Codex thread…")
             opened = self.call("thread/start", {"sandbox": "read-only", "model": model, **boundary})
             thread = opened["thread"]["id"]
             remember(thread)
         try:
-            return self._turn(thread, model, effort, fast, text, boundary)
+            return self._turn(thread, model, effort, fast, text, boundary, emit=emit)
         except Disconnected as error:
             raise UnconfirmedTurn("Codex may have received the request. Check its session before retrying.") from error
 
-    def _turn(self, thread, model, effort, fast, text, boundary):
+    def _turn(self, thread, model, effort, fast, text, boundary, emit=None):
+        def report(step):
+            if emit is not None:
+                emit(step)
+
         notices = []
+        report("Thinking…")
         started = self.call("turn/start", {
             "threadId": thread, "input": [{"type": "text", "text": text}],
             "model": model, "effort": effort,
@@ -179,7 +214,16 @@ class Codex:
         turn = started["turn"]["id"]
         answers = []
         accounting = {}
+        token_start = {}
         rerouted_model = None
+        last_step = "Thinking…"
+
+        def report_once(step):
+            nonlocal last_step
+            if step and step != last_step:
+                last_step = step
+                report(step)
+
         for event in _events(notices, self.receive):
             params = event.get("params", {})
             if params.get("threadId") != thread:
@@ -197,16 +241,47 @@ class Codex:
                 target = params.get("toModel")
                 if isinstance(target, str) and re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", target):
                     rerouted_model = target
+            if method == "item/started":
+                item = params.get("item", {})
+                kind = item.get("type")
+                if kind == "commandExecution":
+                    cmd = item.get("command") or item.get("cmd")
+                    if isinstance(cmd, list):
+                        cmd = " ".join(str(part) for part in cmd[:3])
+                    if isinstance(cmd, str) and cmd.strip():
+                        short = " ".join(cmd.strip().split())[:42]
+                        report_once(f"Running: {short}")
+                    else:
+                        report_once("Inspecting workspace…")
+                elif kind in ("fileRead", "fileSearch", "grep"):
+                    report_once("Reading repository files…")
+                elif kind == "reasoning":
+                    report_once("Reasoning…")
+                elif kind == "agentMessage":
+                    report_once("Writing reply…")
+                elif kind in ("mcpToolCall", "webSearch"):
+                    report_once("Querying tools…")
+            elif method == "item/agentMessage/delta":
+                report_once("Writing reply…")
             if method == "item/completed":
                 item = params.get("item", {})
                 if item.get("type") == "agentMessage" and isinstance(item.get("text"), str):
                     answers.append(item["text"])
+                    report_once("Finalizing reply…")
             if method == "thread/tokenUsage/updated":
-                last = params.get("tokenUsage", {}).get("last", {})
+                token_usage = params.get("tokenUsage", {})
+                last, total = token_usage.get("last") or {}, token_usage.get("total") or {}
                 fields = {"usage": "totalTokens", "cached_input": "cachedInputTokens",
                           "input_tokens": "inputTokens", "output_tokens": "outputTokens"}
-                accounting = {name: value for name, key in fields.items()
-                              if type(value := last.get(key)) is int and value >= 0}
+                for name, key in fields.items():
+                    cumulative, increment = total.get(key), last.get(key)
+                    if type(cumulative) is int and cumulative >= 0:
+                        if type(increment) is int and 0 <= increment <= cumulative:
+                            token_start.setdefault(name, cumulative - increment)
+                        if name in token_start and cumulative >= token_start[name]:
+                            accounting[name] = max(accounting.get(name, 0), cumulative - token_start[name])
+                    elif name not in token_start and type(increment) is int and increment >= 0:
+                        accounting[name] = increment
 
 
 def _events(buffer, receive):
