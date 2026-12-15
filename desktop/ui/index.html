@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>M.A.T.T.</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="cockpit-body">
+  <a class="skip-link" href="#visorStage">Saltar al contenido</a>
+
+  <div class="app-shell" id="appShell">
+    <header class="topbar" role="banner" data-tauri-drag-region>
+      <div class="topbar-left">
+        <button class="icon-btn" id="sidebarToggleBtn" type="button" aria-label="Mostrar u ocultar barra lateral" aria-expanded="true" title="Barra lateral (Ctrl+B)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+            <line x1="9" y1="4" x2="9" y2="20"></line>
+          </svg>
+        </button>
+
+        <button class="brand-btn" id="brandBtn" type="button" title="Volver al visor principal de M.A.T.T.">
+          <svg class="brand-glyph" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 0 1 7.79 4.5"></path>
+            <path d="M19.79 16.5A9 9 0 0 1 4.21 16.5"></path>
+            <path d="M4.21 7.5A9 9 0 0 1 12 3"></path>
+            <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"></circle>
+          </svg>
+          <span class="brand-name">M.A.T.T.</span>
+        </button>
+
+        <span class="live-status" id="connPill" role="status" aria-live="polite">
+          <span class="status-dot" id="connDot"></span>
+          <span id="connLabel">Conectando</span>
+        </span>
+      </div>
+
+      <div class="topbar-center" id="topbarContext" data-tauri-drag-region aria-live="polite"></div>
+
+      <div class="topbar-right">
+        <button class="ghost-btn" id="paletteBtn" type="button" aria-label="Búsqueda rápida (Ctrl+K)" title="Ir a cualquier hilo o acción (Ctrl+K)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="20" y1="20" x2="16.65" y2="16.65"></line>
+          </svg>
+          <span class="hide-compact">Ir a</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+
+        <button class="icon-btn" id="muteBtn" type="button" aria-label="Activar o silenciar voz" aria-pressed="false" title="Voz de respuesta">
+          <svg id="muteSvgOn" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+          <svg id="muteSvgOff" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="22" y1="9" x2="16" y2="15"></line>
+            <line x1="16" y1="9" x2="22" y2="15"></line>
+          </svg>
+        </button>
+
+        <button class="telemetry-trigger" id="telemetryBtn" type="button" title="Abrir telemetría de cuotas, GPU y sistema">
+          <span class="telemetry-dot" id="telemetryAlertDot"></span>
+          <span class="tabular" id="gpuReadout">GPU —</span>
+        </button>
+
+        <button class="ghost-btn" id="drawerToggleBtn" type="button" aria-expanded="false" title="Abrir panel de Sistema, Diff y Estudio">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+            <line x1="15" y1="4" x2="15" y2="20"></line>
+          </svg>
+          <span>Panel</span>
+        </button>
+
+        <div class="win-controls" aria-label="Controles de ventana">
+          <button class="win-btn" id="winMinBtn" type="button" aria-label="Minimizar" title="Minimizar">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4"><line x1="2" y1="6" x2="10" y2="6"></line></svg>
+          </button>
+          <button class="win-btn" id="winMaxBtn" type="button" aria-label="Maximizar o restaurar" title="Maximizar">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1"></rect></svg>
+          </button>
+          <button class="win-btn close" id="winCloseBtn" type="button" aria-label="Ocultar a la bandeja" title="Ocultar a la bandeja (Alt+Space sigue activo)">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"></line><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"></line></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="workspace-frame" id="workspaceFrame">
+      <aside class="sidebar" id="sidebar" aria-label="Espacios y conversaciones">
+        <nav class="space-nav" id="spaceNav" aria-label="Espacios de trabajo">
+          <button class="space-row active" data-persona="all" type="button" aria-current="page">
+            <span class="space-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+              </svg>
+            </span>
+            <span class="space-label">Todos</span>
+            <span class="space-count tabular" data-count="all">0</span>
+          </button>
+          <button class="space-row" data-persona="jarvis" type="button">
+            <span class="space-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                <circle cx="12" cy="12" r="8"></circle>
+                <circle cx="12" cy="12" r="2.5"></circle>
+              </svg>
+            </span>
+            <span class="space-label">M.A.T.T.</span>
+            <span class="space-count tabular" data-count="jarvis">0</span>
+          </button>
+          <button class="space-row" data-persona="roberto" type="button">
+            <span class="space-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"></path>
+                <path d="M12 12 20 7.5"></path>
+                <path d="M12 12v9"></path>
+                <path d="M12 12 4 7.5"></path>
+              </svg>
+            </span>
+            <span class="space-label">BuildApp</span>
+            <span class="space-count tabular" data-count="roberto">0</span>
+          </button>
+          <button class="space-row" data-persona="trading" type="button">
+            <span class="space-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="4 16 9 11 13 14 20 7"></polyline>
+                <polyline points="15 7 20 7 20 12"></polyline>
+              </svg>
+            </span>
+            <span class="space-label">Trading</span>
+            <span class="space-meta">RO</span>
+            <span class="space-count tabular" data-count="trading">0</span>
+          </button>
+          <button class="space-row" data-persona="rato" type="button">
+            <span class="space-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4"></circle>
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+              </svg>
+            </span>
+            <span class="space-label">RaS</span>
+            <span class="space-count tabular" data-count="rato">0</span>
+          </button>
+          <button class="space-row" data-persona="local" type="button">
+            <span class="space-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+                <rect x="9" y="9" width="6" height="6"></rect>
+                <path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"></path>
+              </svg>
+            </span>
+            <span class="space-label">Local</span>
+            <span class="space-count tabular" data-count="local">0</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-divider"></div>
+
+        <div class="sidebar-tools">
+          <input type="search" id="threadSearch" class="search-field" placeholder="Buscar hilo" aria-label="Buscar conversaciones">
+          <button class="icon-btn subtle-fill" id="newThreadBtn" type="button" aria-label="Nueva conversación" title="Nueva conversación">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+        </div>
+
+        <div class="thread-list" id="threadList" role="list" aria-label="Conversaciones"></div>
+      </aside>
+
+      <main class="visor-stage" id="visorStage" tabindex="-1">
+        <div class="hud-corners" aria-hidden="true">
+          <span class="hud-corner tl"></span>
+          <span class="hud-corner tr"></span>
+          <span class="hud-corner bl"></span>
+          <span class="hud-corner br"></span>
+        </div>
+
+        <div class="notice-toast hidden" id="noticeBanner" role="status" aria-live="polite"></div>
+
+        <section class="visor-home" id="visorHome" aria-label="Visor de voz M.A.T.T.">
+          <div class="visor-core-stage">
+            <span class="horizon-line left" aria-hidden="true"></span>
+            <div class="optical-core">
+              <canvas id="visorCanvas" width="528" height="528" aria-hidden="true"></canvas>
+              <button class="core-trigger" id="homeMicBtn" type="button" aria-label="Hablar con M.A.T.T. (Alt+Space)" title="Pulsa o usa Alt+Space en cualquier pantalla">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+                  <path d="M5 10a7 7 0 0 0 14 0"></path>
+                  <line x1="12" y1="17" x2="12" y2="21"></line>
+                </svg>
+              </button>
+            </div>
+            <span class="horizon-line right" aria-hidden="true"></span>
+          </div>
+
+          <div class="visor-readout">
+            <h1 class="visor-state" id="homeVoiceState">M.A.T.T. en línea</h1>
+            <p class="visor-caption" id="homeVoiceSub">Pulsa <kbd>Alt Space</kbd> desde cualquier pantalla o escribe abajo</p>
+            <div class="visor-telemetry-line tabular" id="homeTelemetryLine">Capa 1 en espera · 0 MiB VRAM</div>
+          </div>
+
+          <div class="visor-choices hidden" id="visorChoices" role="list" aria-label="Conversaciones sugeridas"></div>
+
+          <div class="visor-shortcuts">
+            <button class="text-action" id="quickNewAgyBtn" type="button">Nueva en Antigravity</button>
+            <span class="dot-sep" aria-hidden="true">·</span>
+            <button class="text-action" id="quickLocalBtn" type="button">Estudio local y Hermes</button>
+            <span class="dot-sep" aria-hidden="true">·</span>
+            <button class="text-action" id="quickSystemBtn" type="button">Cuotas y VRAM</button>
+          </div>
+        </section>
+
+        <section class="thread-view hidden" id="threadView" aria-label="Conversación activa">
+          <div class="thread-subbar">
+            <div class="thread-heading">
+              <h1 class="thread-heading-title" id="activeTitle">Conversación</h1>
+              <span class="thread-heading-meta" id="activeSubtitle"></span>
+            </div>
+            <div class="thread-heading-actions">
+              <button class="ghost-btn compact" id="openDiffBtn" type="button" title="Ver Git Diff del espacio">Diff</button>
+              <button class="ghost-btn compact" id="refreshBtn" type="button" title="Sincronizar hilo y cuotas">Actualizar</button>
+            </div>
+          </div>
+
+          <div class="messages-scroll" id="messagesScroll"></div>
+        </section>
+
+        <form class="composer-dock" id="composerForm">
+          <div class="composer-shell">
+            <button class="composer-mic" id="dockMicBtn" type="button" aria-label="Hablar con M.A.T.T. (Alt+Space)" title="Hablar (Alt+Space)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+                <path d="M5 10a7 7 0 0 0 14 0"></path>
+                <line x1="12" y1="17" x2="12" y2="21"></line>
+              </svg>
+            </button>
+
+            <textarea id="composerInput" rows="1" placeholder="Habla con M.A.T.T. o escribe una orden…" aria-label="Mensaje para M.A.T.T."></textarea>
+
+            <div class="composer-controls">
+              <label class="mode-switch" title="Respuesta instantánea con Capa 1 en CPU (0 cuota, 0 VRAM)">
+                <input type="checkbox" id="fastModeCheck">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                </svg>
+                <span>Rápido</span>
+              </label>
+
+              <button class="primary-btn" id="sendBtn" type="submit">Enviar</button>
+            </div>
+          </div>
+          <div class="composer-foot">
+            <span class="composer-route" id="composerRoute">Enrutado automático por contexto</span>
+            <span class="composer-hint"><kbd>Alt Space</kbd> visor global · <kbd>Enter</kbd> enviar</span>
+          </div>
+        </form>
+      </main>
+
+      <aside class="inspector-drawer hidden" id="inspectorDrawer" aria-label="Panel del sistema">
+        <div class="drawer-head">
+          <div class="drawer-tabs" role="tablist">
+            <button class="drawer-tab active" data-tab="system" type="button" role="tab" aria-selected="true">Sistema</button>
+            <button class="drawer-tab" data-tab="diff" type="button" role="tab" aria-selected="false">Diff</button>
+            <button class="drawer-tab" data-tab="studio" type="button" role="tab" aria-selected="false">Estudio</button>
+            <button class="drawer-tab" data-tab="thread2" type="button" role="tab" aria-selected="false">Hilo 2</button>
+          </div>
+          <button class="icon-btn" id="drawerCloseBtn" type="button" aria-label="Cerrar panel">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+        <div class="drawer-body" id="drawerBody"></div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- New Conversation Modal -->
+  <div class="modal-backdrop hidden" id="newModal" role="dialog" aria-modal="true" aria-labelledby="newModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="newModalTitle">Nueva conversación</h2>
+        <button class="icon-btn" id="newModalClose" type="button" aria-label="Cerrar">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <form id="newThreadForm" class="modal-form">
+        <label class="field-group">
+          <span>Espacio</span>
+          <select id="newPersona">
+            <option value="jarvis">M.A.T.T. · General</option>
+            <option value="roberto">BuildApp</option>
+            <option value="trading">Trading (solo lectura)</option>
+            <option value="rato">RaS</option>
+          </select>
+        </label>
+        <label class="field-group">
+          <span>Motor</span>
+          <select id="newProvider">
+            <option value="openai">Codex (suscripción)</option>
+            <option value="claude">Claude (suscripción)</option>
+            <option value="gemini">Antigravity (agy acp)</option>
+            <option value="local">Local y Hermes (0 cuota)</option>
+          </select>
+        </label>
+        <label class="field-group hidden" id="newLocalModeWrap">
+          <span>Especialista local</span>
+          <select id="newLocalMode">
+            <option value="auto">Hermes · Automático</option>
+            <option value="hyperframes">HyperFrames · Montaje</option>
+            <option value="mini">MiniCPM5 · Ligero</option>
+            <option value="qwen">Qwen4 35B A3B · General</option>
+            <option value="arq">Qwen3.8 27B Heretic · Arquitectura</option>
+            <option value="codigo">Coder Next · Código</option>
+            <option value="gemma">Gemma 4 · Visión y chat</option>
+            <option value="imagen">Z-Image Turbo · Imagen</option>
+            <option value="video">Wan 2.2 · Vídeo</option>
+            <option value="ltx">LTX 2.5 · Vídeo y audio</option>
+            <option value="musica">ACE Music Flash · Música</option>
+            <option value="deepseek">DeepSeek 4.1 IQ2_XS (experimental)</option>
+          </select>
+        </label>
+        <label class="field-group">
+          <span>Título</span>
+          <input type="text" id="newTitle" required maxlength="96" placeholder="Ej. BuildApp v1.5.2 latencia de voz">
+        </label>
+        <div class="modal-actions">
+          <button class="ghost-btn" id="newCancelBtn" type="button">Cancelar</button>
+          <button class="primary-btn" type="submit">Crear hilo</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Ctrl+K Command Palette -->
+  <div class="modal-backdrop hidden" id="paletteModal" role="dialog" aria-modal="true" aria-label="Paleta de comandos">
+    <div class="palette-card">
+      <div class="palette-head">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <line x1="20" y1="20" x2="16.65" y2="16.65"></line>
+        </svg>
+        <input type="search" id="paletteInput" class="palette-input" placeholder="Buscar hilo, abrir Diff, cambiar modo VRAM…">
+        <kbd>Esc</kbd>
+      </div>
+      <div class="palette-list" id="paletteList"></div>
+    </div>
+  </div>
+
+  <script src="cockpit.js"></script>
+</body>
+</html>

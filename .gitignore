@@ -13,3 +13,5 @@ build/
 *.ipa
 device-token
 config.local.json
+desktop/src-tauri/target/
+desktop/src-tauri/gen/

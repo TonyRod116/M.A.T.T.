@@ -7,11 +7,12 @@
 M.A.T.T. puts a real-time optical HUD and voice cockpit in front of the AI coding tools already running on your machine. Speak naturally in English or Spanish to jump across workspaces (**M.A.T.T.**, **BuildApp**, **Trading**, **RaS**, **Local**), continue real **Codex**, **Claude Code**, **Antigravity (ACP)**, or **Local Studio** sessions by their native IDs, inspect live git diffs, and keep your GPU headroom protected—without copy-pasting prompts or locking yourself into disposable cloud chats.
 
 <p align="center">
-  <a href="docs/screenshots/desktop-visor.png"><img src="docs/screenshots/desktop-visor.png" width="88%" alt="M.A.T.T. Desktop Visor HUD with reactive optical voice core, workspaces, and quiet telemetry" /></a>
+  <a href="docs/screenshots/desktop-visor.png"><img src="docs/screenshots/desktop-visor.png" width="66%" alt="M.A.T.T. Native Desktop Cockpit with reactive optical voice core, workspaces, and quiet telemetry" /></a>
+  <a href="docs/screenshots/desktop-hud-overlay.png"><img src="docs/screenshots/desktop-hud-overlay.png" width="24%" alt="M.A.T.T. center-screen floating HUD overlay with live voice waves" /></a>
 </p>
 
 <p align="center">
-  <strong>M.A.T.T. Desktop Visor HUD</strong> — lightweight localhost interface (zero Electron bloat), reactive optical voice core with auto-send silence detection, <code>Ctrl+K</code> palette, and slide-over System / Diff / Local Studio / Parallel Thread drawer.<br/>
+  <strong>M.A.T.T. Native Desktop App (Tauri v2 + Rust · 4.1 MB · ~32 MB RAM)</strong> — frameless Windows 11 Acrylic cockpit + center-screen floating HUD overlay (global <code>Alt+Space</code> without stealing focus), native WASAPI voice + adaptive VAD, hardware single-voice <code>rodio</code> playback, Windows system tray, and slide-over System / Diff / Local Studio / Parallel Thread drawer.<br/>
   <sub>Captured with fictional conversations and sample telemetry figures.</sub>
 </p>
 
@@ -138,7 +139,8 @@ Then open `http://127.0.0.1:8796`.
 
 | Piece | Path |
 | --- | --- |
-| Desktop Visor HUD (zero-dependency HTML/CSS/JS + optical core + VAD) | [gateway/desktop](gateway/desktop/) |
+| Native Desktop App (Tauri v2 + Rust, center floating HUD, WASAPI/rodio, tray) | [desktop](desktop/) |
+| Localhost Desktop Web UI fallback | [gateway/desktop](gateway/desktop/) |
 | Python gateway (HTTP/SSE, Antigravity ACP, VRAM arbiter, Tier-1 CPU, Local bridge, STT/TTS, quotas) | [gateway](gateway/) |
 | Native SwiftUI iPhone app (`AVAudioEngine` waves, barge-in, diagnostics & views) | [ios/Jarvis](ios/Jarvis/) |
 | Optional machine configuration template | [config.example.toml](config.example.toml) |

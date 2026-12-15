@@ -4,6 +4,7 @@ M.A.T.T. (*Much Above Typical Tech*) combines a lightweight localhost Desktop Vi
 
 ## Verified locally
 
+- **Native Desktop App (, ):** Self-contained Tauri v2 + Rust Windows 11 app (4.1 MB binary, ~32 MB RAM) with frameless Acrylic cockpit, center-screen floating HUD overlay on active cursor monitor without stealing focus (global ), native WASAPI mic + adaptive VAD, single-channel  playback, system tray VRAM controls, native notifications, and automatic WSL gateway startup. Verified via Playwright (zero console errors) and live Windows 11 run.
 - **Desktop Visor HUD (`gateway/desktop/`, `scripts/matt-desktop.ps1`):** Serene dark HUD served strictly over loopback (`127.0.0.1:8794/desktop`) with zero external dependencies, strict CSP (`style-src 'self'`), reactive optical voice core (`Alt+Space`), adaptive end-of-speech auto-send, single-voice `AbortController` mutex, `Ctrl+K` palette, and slide-over System / Git Diff / Local Studio / Parallel Thread drawer. Verified via Playwright on fictional data at `1440×900` and `960×1040` with zero console errors.
 - **Multi-provider gateway (`gateway/`):**
   - **Codex CLI:** Starts and resumes native sessions in a read-only workspace with live step progress (`jobs.progress`) over SSE and per-turn token receipts.
