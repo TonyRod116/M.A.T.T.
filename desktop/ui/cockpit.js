@@ -122,9 +122,21 @@
     invoke("speak_text_cmd", { text, persona }).catch(() => {});
   }
 
-  function setVoiceStatus(headline, caption) {
+  function setVoiceStatus(headline, caption, routeLabel) {
     if (headline) $("homeVoiceState").textContent = headline;
     if (caption !== undefined) $("homeVoiceSub").textContent = caption;
+    if (routeLabel !== undefined) setRoutePill(routeLabel);
+  }
+
+  function setRoutePill(label) {
+    const el = $("visorRoutePill");
+    if (!el) return;
+    const clean = String(label || "").trim();
+    el.textContent = clean;
+    el.classList.toggle("hidden", !clean);
+    if (clean && !state.activeId) {
+      $("composerRoute").textContent = clean;
+    }
   }
 
   function applySidebarState() {
@@ -170,7 +182,7 @@
       btn.addEventListener("click", async () => {
         renderVisorChoices([]);
         await openThread(row.id);
-        if (instruction) await handleSend(instruction);
+        if (instruction) await submitToThread(row.id, row.persona, instruction);
       });
       box.appendChild(btn);
     }
@@ -185,6 +197,7 @@
     $("visorHome").classList.remove("hidden");
     $("threadView").classList.add("hidden");
     $("topbarContext").innerHTML = "";
+    setRoutePill("");
     $("composerRoute").textContent = "Enrutado automático por contexto";
     pushActiveContext();
     renderThreadList();
@@ -417,6 +430,14 @@
     scroll.scrollTop = scroll.scrollHeight;
   }
 
+  async function submitToThread(convId, persona, text) {
+    await api("/v1/jobs", {
+      method: "POST",
+      body: { id: uuidv4(), persona: persona || "jarvis", text, fast: false, conversation: convId },
+    });
+    await loadThread(convId, { silent: true });
+  }
+
   async function handleSend(text) {
     const clean = (text || "").trim();
     if (!clean) return;
@@ -427,48 +448,84 @@
         const active = state.conversations.find((c) => c.id === state.activeId);
         const persona = active?.persona || "jarvis";
         const reply = await api("/v1/fast/chat", { method: "POST", body: { text: clean, persona, language: "es" } });
-        setVoiceStatus("M.A.T.T.", reply.text);
+        setVoiceStatus("M.A.T.T.", reply.text, "Capa 1 · 0 cuota · 0 VRAM");
         showNotice(`Capa 1 (${reply.latency_ms} ms · 0 VRAM): ${reply.text}`, false, 14000);
         speakText(reply.text, persona);
         return;
       }
 
-      if (state.activeId) {
-        const active = state.conversations.find((c) => c.id === state.activeId);
-        await api("/v1/jobs", {
+      const body = {
+        text: clean,
+        language: "es",
+        speak: true,
+        createInRepo: state.repositories.length > 0,
+        voiceControls: true,
+      };
+      if (state.activeId) body.focus = state.activeId;
+      const plan = await api("/v1/orchestrate", { method: "POST", body });
+      if (plan.route_label) setRoutePill(plan.route_label);
+
+      if (plan.action === "fast_answer" || plan.action === "system_action") {
+        const msg = plan.answer || plan.prompt || "Listo, Tony.";
+        setVoiceStatus("M.A.T.T.", msg, plan.route_label);
+        if (state.activeId) showNotice(`${plan.route_label || "M.A.T.T."}: ${msg}`, false, 12000);
+        if (plan.ui_action) openDrawer(plan.ui_action);
+        if (plan.systemAction === "vram_mode" || plan.systemAction === "vram_unload") await syncAll();
+        speakText(msg, "jarvis");
+        return;
+      }
+
+      if (plan.action === "local_studio") {
+        const created = await api("/v1/conversations", {
           method: "POST",
-          body: { id: uuidv4(), persona: active?.persona || "jarvis", text: clean, fast: false, conversation: state.activeId },
+          body: {
+            id: uuidv4(),
+            persona: "jarvis",
+            provider: "local",
+            model: plan.local_mode || "auto",
+            title: plan.title || clean.slice(0, 80),
+          },
         });
-        await loadThread(state.activeId, { silent: true });
+        await syncAll();
+        await openThread(created.id);
+        await submitToThread(created.id, "jarvis", plan.instruction || clean);
+        if (plan.ui_action) openDrawer(plan.ui_action);
+        if (plan.prompt) speakText(plan.prompt, "jarvis");
+        return;
+      }
+
+      if (plan.action === "new" && plan.persona) {
+        const created = await api("/v1/conversations", {
+          method: "POST",
+          body: {
+            id: uuidv4(),
+            persona: plan.persona,
+            provider: plan.provider || "openai",
+            title: plan.title || clean.slice(0, 80),
+            ...(plan.repository ? { repository: plan.repository } : {}),
+            ...(plan.model ? { model: plan.model } : {}),
+            ...(plan.effort ? { effort: plan.effort } : {}),
+          },
+        });
+        await syncAll();
+        await openThread(created.id);
+        if (plan.instruction && !plan.openOnly) await submitToThread(created.id, plan.persona, plan.instruction);
+        else if (plan.prompt) speakText(plan.prompt, plan.persona);
+        if (plan.ui_action) openDrawer(plan.ui_action);
+      } else if (plan.conversation?.id) {
+        await openThread(plan.conversation.id);
+        if (plan.ui_action) openDrawer(plan.ui_action);
+        if (plan.instruction && plan.action === "resume") {
+          await submitToThread(plan.conversation.id, plan.conversation.persona || "jarvis", plan.instruction);
+        } else if (plan.prompt) {
+          speakText(plan.prompt, plan.conversation.persona || "jarvis");
+        }
       } else {
-        const plan = await api("/v1/resolve", {
-          method: "POST",
-          body: { text: clean, language: "es", speak: true, createInRepo: state.repositories.length > 0 },
-        });
-        if (plan.action === "new" && plan.persona) {
-          const created = await api("/v1/conversations", {
-            method: "POST",
-            body: {
-              id: uuidv4(),
-              persona: plan.persona,
-              provider: plan.provider || "openai",
-              title: plan.title || clean.slice(0, 80),
-              ...(plan.repository ? { repository: plan.repository } : {}),
-            },
-          });
-          await syncAll();
-          await openThread(created.id);
-          if (plan.instruction && !plan.openOnly) await handleSend(plan.instruction);
-        } else if (plan.conversation?.id) {
-          await openThread(plan.conversation.id);
-          if (plan.instruction && plan.action === "resume") await handleSend(plan.instruction);
-          else if (plan.prompt) speakText(plan.prompt, plan.conversation.persona || "jarvis");
-        } else {
-          if (Array.isArray(plan.choices) && plan.choices.length) renderVisorChoices(plan.choices, plan.instruction || null);
-          if (plan.prompt) {
-            setVoiceStatus("M.A.T.T.", plan.prompt);
-            speakText(plan.prompt, "jarvis");
-          }
+        if (plan.ui_action) openDrawer(plan.ui_action);
+        if (Array.isArray(plan.choices) && plan.choices.length) renderVisorChoices(plan.choices, plan.instruction || null);
+        if (plan.prompt) {
+          setVoiceStatus("M.A.T.T.", plan.prompt, plan.route_label);
+          speakText(plan.prompt, "jarvis");
         }
       }
     } catch (err) {
@@ -813,7 +870,13 @@
       }
     });
     listen("matt-open-thread", ({ payload }) => {
-      if (payload?.id) openThread(payload.id);
+      if (payload?.id) {
+        syncAll().then(() => openThread(payload.id));
+      }
+    });
+    listen("matt-ui-action", ({ payload }) => {
+      if (payload?.drawer) openDrawer(payload.drawer);
+      if (payload?.sync) syncAll();
     });
     listen("hud-audio", ({ payload }) => {
       const energy = Number(payload?.energy || 0);
@@ -834,8 +897,9 @@
     listen("hud-state", ({ payload }) => {
       const st = payload?.state || "idle";
       const cap = payload?.caption;
+      const routeLabel = payload?.route_label;
       const map = { listening: "Escuchando", transcribing: "Transcribiendo", routing: "Enrutando", speaking: "M.A.T.T.", error: "Aviso", idle: "M.A.T.T. en línea" };
-      setVoiceStatus(map[st] || "M.A.T.T. en línea", cap);
+      setVoiceStatus(map[st] || "M.A.T.T. en línea", cap, routeLabel);
       if (Array.isArray(payload?.choices) && payload.choices.length && !state.activeId) renderVisorChoices(payload.choices, null);
     });
   }

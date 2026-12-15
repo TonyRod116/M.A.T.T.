@@ -19,13 +19,20 @@ pub struct AppState {
     pub fast_mode: Mutex<bool>,
 }
 
-fn emit_hud_state(app: &AppHandle, state: &str, caption: &str, choices: Value) {
+fn emit_hud_state(
+    app: &AppHandle,
+    state: &str,
+    caption: &str,
+    choices: Value,
+    route_label: Option<&str>,
+) {
     let _ = app.emit(
         "hud-state",
         json!({
             "state": state,
             "caption": caption,
             "choices": choices,
+            "route_label": route_label.unwrap_or(""),
         }),
     );
 }
@@ -92,6 +99,9 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
             .and_then(|w| w.is_focused().ok())
             .unwrap_or(false);
 
+    // Capture foreground Windows window title BEFORE showing the HUD (zero focus theft, 100% local).
+    let active_window = hud::capture_foreground_window_title();
+
     if show_floating {
         hud::show_center_hud(app);
     }
@@ -100,6 +110,7 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
         "listening",
         "Habla ahora — se enviará automáticamente al terminar",
         json!([]),
+        None,
     );
 
     let app_cb = app.clone();
@@ -116,26 +127,32 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
 
     let res = state.voice.start_capture(app.clone(), move |maybe_wav| {
         let Some(wav) = maybe_wav else {
-            emit_hud_state(&app_cb, "idle", "No se detectó voz", json!([]));
+            emit_hud_state(&app_cb, "idle", "No se detectó voz", json!([]), None);
             if show_floating {
                 schedule_hud_autohide(app_cb, voice, 1400);
             }
             return;
         };
         voice.play_chime(ChimeKind::Send);
-        emit_hud_state(&app_cb, "transcribing", "Procesando voz en local…", json!([]));
+        emit_hud_state(
+            &app_cb,
+            "transcribing",
+            "Procesando voz en local…",
+            json!([]),
+            None,
+        );
 
         let spoken = match gateway.transcribe_wav(&wav) {
             Ok(t) if !t.is_empty() => t,
             Ok(_) => {
-                emit_hud_state(&app_cb, "idle", "No se detectó voz", json!([]));
+                emit_hud_state(&app_cb, "idle", "No se detectó voz", json!([]), None);
                 if show_floating {
                     schedule_hud_autohide(app_cb, voice, 1400);
                 }
                 return;
             }
             Err(err) => {
-                emit_hud_state(&app_cb, "error", &err, json!([]));
+                emit_hud_state(&app_cb, "error", &err, json!([]), None);
                 if show_floating {
                     schedule_hud_autohide(app_cb, voice, 3200);
                 }
@@ -143,27 +160,39 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
             }
         };
 
-        emit_hud_state(&app_cb, "routing", &format!("«{}»", spoken), json!([]));
+        emit_hud_state(
+            &app_cb,
+            "routing",
+            &format!("«{}»", spoken),
+            json!([]),
+            None,
+        );
         let _ = app_cb.emit("matt-transcript", json!({ "text": spoken }));
 
-        // Fast Capa 1 mode (0 quota, 0 VRAM)
+        // Fast Capa 1 mode (0 quota, 0 VRAM, grounded in live world manifest)
         if fast_mode {
-            match gateway.request_json(
-                "POST",
-                "/v1/fast/chat",
-                Some(json!({ "text": spoken, "persona": active_persona, "language": "es" })),
-            ) {
+            let mut body = json!({ "text": spoken, "persona": active_persona, "language": "es" });
+            if let Some(ref win_title) = active_window {
+                body["activeWindow"] = json!(win_title);
+            }
+            match gateway.request_json("POST", "/v1/fast/chat", Some(body)) {
                 Ok(reply) => {
                     let ans = reply
                         .get("text")
                         .and_then(|v| v.as_str())
                         .unwrap_or("")
                         .to_string();
-                    emit_hud_state(&app_cb, "speaking", &ans, json!([]));
+                    emit_hud_state(
+                        &app_cb,
+                        "speaking",
+                        &ans,
+                        json!([]),
+                        Some("Capa 1 · 0 cuota · 0 VRAM"),
+                    );
                     speak_on_engine(app_cb, gateway, voice, ans, active_persona, show_floating);
                 }
                 Err(err) => {
-                    emit_hud_state(&app_cb, "error", &err, json!([]));
+                    emit_hud_state(&app_cb, "error", &err, json!([]), None);
                     if show_floating {
                         schedule_hud_autohide(app_cb, voice, 3000);
                     }
@@ -172,62 +201,188 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
             return;
         }
 
-        // If Cockpit is focused with an active thread, dispatch straight into that thread.
+        // Hybrid 3-level M.A.T.T. orchestrator (Level 0 deterministic -> Level 1 Capa 1 JSON -> Level 2 Guardrails)
+        let mut req = json!({
+            "text": spoken,
+            "language": "es",
+            "speak": true,
+            "createInRepo": true,
+            "voiceControls": true,
+        });
         if !show_floating {
-            if let Some(cid) = active_id {
-                let job_id = simple_uuid_v4();
-                let backchannel_gw = gateway.clone();
-                let backchannel_voice = voice.clone();
-                let backchannel_app = app_cb.clone();
-                let bc_text = spoken.clone();
-                let bc_persona = active_persona.clone();
-                std::thread::spawn(move || {
-                    if let Ok(bc) = backchannel_gw.request_json(
-                        "POST",
-                        "/v1/fast/backchannel",
-                        Some(json!({ "text": bc_text, "persona": bc_persona, "language": "es" })),
-                    ) {
-                        if let Some(msg) = bc.get("text").and_then(|v| v.as_str()) {
-                            speak_on_engine(
-                                backchannel_app,
-                                backchannel_gw,
-                                backchannel_voice,
-                                msg.to_string(),
-                                bc_persona,
-                                false,
-                            );
-                        }
-                    }
-                });
-                let _ = gateway.request_json(
-                    "POST",
-                    "/v1/jobs",
-                    Some(json!({
-                        "id": job_id,
-                        "persona": active_persona,
-                        "text": spoken,
-                        "fast": false,
-                        "conversation": cid,
-                    })),
-                );
-                let _ = app_cb.emit("matt-open-thread", json!({ "id": cid }));
-                return;
+            if let Some(ref cid) = active_id {
+                req["focus"] = json!(cid);
             }
         }
+        if let Some(ref win_title) = active_window {
+            req["activeWindow"] = json!(win_title);
+        }
 
-        // Otherwise resolve naturally across M.A.T.T. / BuildApp / Trading / RaS / Local
-        match gateway.request_json(
-            "POST",
-            "/v1/resolve",
-            Some(json!({
-                "text": spoken,
-                "language": "es",
-                "speak": true,
-                "createInRepo": true,
-            })),
-        ) {
+        match gateway.request_json("POST", "/v1/orchestrate", Some(req)) {
             Ok(plan) => {
                 let action = plan.get("action").and_then(|v| v.as_str()).unwrap_or("");
+                let route_label = plan.get("route_label").and_then(|v| v.as_str());
+                let ui_action = plan.get("ui_action").and_then(|v| v.as_str());
+
+                if let Some(drawer) = ui_action {
+                    let _ = app_cb.emit("matt-ui-action", json!({ "drawer": drawer }));
+                }
+
+                // 1. Instant Capa 1 answer or live system telemetry/control
+                if action == "fast_answer" || action == "system_action" {
+                    let msg = plan
+                        .get("answer")
+                        .or_else(|| plan.get("prompt"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Listo, Tony.")
+                        .to_string();
+                    let sys_action = plan
+                        .get("systemAction")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    if sys_action == "open_drawer" && show_floating {
+                        hud::show_cockpit(&app_cb);
+                        hud::hide_hud(&app_cb);
+                    }
+                    if sys_action == "vram_mode" || sys_action == "vram_unload" {
+                        let _ = app_cb.emit("matt-ui-action", json!({ "sync": true }));
+                    }
+                    emit_hud_state(&app_cb, "speaking", &msg, json!([]), route_label);
+                    speak_on_engine(
+                        app_cb,
+                        gateway,
+                        voice,
+                        msg,
+                        "jarvis".to_string(),
+                        show_floating && sys_action != "open_drawer",
+                    );
+                    return;
+                }
+
+                // 2. Local Studio / Hermes specialist launch (0 cloud quota)
+                if action == "local_studio" {
+                    let local_mode = plan
+                        .get("local_mode")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("auto");
+                    let title = plan
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&spoken);
+                    let instr = plan
+                        .get("instruction")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&spoken);
+                    let cid = simple_uuid_v4();
+                    let created = gateway.request_json(
+                        "POST",
+                        "/v1/conversations",
+                        Some(json!({
+                            "id": cid,
+                            "persona": "jarvis",
+                            "provider": "local",
+                            "model": local_mode,
+                            "title": title,
+                        })),
+                    );
+                    if created.is_ok() {
+                        let _ = gateway.request_json(
+                            "POST",
+                            "/v1/jobs",
+                            Some(json!({
+                                "id": simple_uuid_v4(),
+                                "persona": "jarvis",
+                                "text": instr,
+                                "fast": false,
+                                "conversation": cid,
+                            })),
+                        );
+                        let _ = app_cb.emit("matt-open-thread", json!({ "id": cid }));
+                    }
+                    let msg = plan
+                        .get("prompt")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Lanzando en estudio local, Tony.")
+                        .to_string();
+                    emit_hud_state(&app_cb, "speaking", &msg, json!([]), route_label);
+                    speak_on_engine(
+                        app_cb,
+                        gateway,
+                        voice,
+                        msg,
+                        "jarvis".to_string(),
+                        show_floating,
+                    );
+                    return;
+                }
+
+                // 3. New conversation in workspace/repo
+                if action == "new" {
+                    let persona = plan
+                        .get("persona")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("jarvis")
+                        .to_string();
+                    let provider = plan
+                        .get("provider")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("openai");
+                    let title = plan
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&spoken);
+                    let cid = simple_uuid_v4();
+                    let mut conv_body = json!({
+                        "id": cid,
+                        "persona": persona,
+                        "provider": provider,
+                        "title": title,
+                    });
+                    if let Some(repo) = plan.get("repository").and_then(|v| v.as_str()) {
+                        conv_body["repository"] = json!(repo);
+                    }
+                    if let Some(m) = plan.get("model").and_then(|v| v.as_str()) {
+                        conv_body["model"] = json!(m);
+                    }
+                    if let Some(e) = plan.get("effort").and_then(|v| v.as_str()) {
+                        conv_body["effort"] = json!(e);
+                    }
+                    if gateway
+                        .request_json("POST", "/v1/conversations", Some(conv_body))
+                        .is_ok()
+                    {
+                        let _ = app_cb.emit("matt-open-thread", json!({ "id": cid }));
+                        let open_only = plan
+                            .get("openOnly")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        if !open_only {
+                            if let Some(instr) = plan.get("instruction").and_then(|v| v.as_str()) {
+                                let _ = gateway.request_json(
+                                    "POST",
+                                    "/v1/jobs",
+                                    Some(json!({
+                                        "id": simple_uuid_v4(),
+                                        "persona": persona,
+                                        "text": instr,
+                                        "fast": false,
+                                        "conversation": cid,
+                                    })),
+                                );
+                            }
+                        }
+                    }
+                    let msg = plan
+                        .get("prompt")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Nuevo hilo creado, Tony.")
+                        .to_string();
+                    emit_hud_state(&app_cb, "speaking", &msg, json!([]), route_label);
+                    speak_on_engine(app_cb, gateway, voice, msg, persona, show_floating);
+                    return;
+                }
+
+                // 4. Open or resume an existing conversation
                 if let Some(conv) = plan.get("conversation").and_then(|v| v.as_object()) {
                     if let Some(cid) = conv.get("id").and_then(|v| v.as_str()) {
                         let persona = conv
@@ -250,7 +405,13 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
                                     })),
                                 );
                                 let confirm = format!("Enviado: {}", instr);
-                                emit_hud_state(&app_cb, "speaking", &confirm, json!([]));
+                                emit_hud_state(
+                                    &app_cb,
+                                    "speaking",
+                                    &confirm,
+                                    json!([]),
+                                    route_label,
+                                );
                                 speak_on_engine(
                                     app_cb,
                                     gateway,
@@ -263,7 +424,10 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
                             }
                         }
                         if let Some(prompt) = plan.get("prompt").and_then(|v| v.as_str()) {
-                            emit_hud_state(&app_cb, "speaking", prompt, json!([]));
+                            emit_hud_state(&app_cb, "speaking", prompt, json!([]), route_label);
+                            if ui_action.is_some() && show_floating {
+                                hud::show_cockpit(&app_cb);
+                            }
                             speak_on_engine(
                                 app_cb,
                                 gateway,
@@ -281,6 +445,8 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
                         return;
                     }
                 }
+
+                // 5. Browse / choose / report
                 let choices = plan.get("choices").cloned().unwrap_or_else(|| json!([]));
                 let has_choices = choices.as_array().map(|a| !a.is_empty()).unwrap_or(false);
                 let prompt = plan
@@ -288,8 +454,7 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
                     .and_then(|v| v.as_str())
                     .unwrap_or("Listo.")
                     .to_string();
-                emit_hud_state(&app_cb, "speaking", &prompt, choices);
-                // Keep HUD visible briefly if there are clickable thread choices
+                emit_hud_state(&app_cb, "speaking", &prompt, choices, route_label);
                 speak_on_engine(
                     app_cb,
                     gateway,
@@ -300,7 +465,7 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
                 );
             }
             Err(err) => {
-                emit_hud_state(&app_cb, "error", &err, json!([]));
+                emit_hud_state(&app_cb, "error", &err, json!([]), None);
                 if show_floating {
                     schedule_hud_autohide(app_cb, voice, 3200);
                 }
@@ -309,7 +474,7 @@ pub fn trigger_voice_session(app: &AppHandle, from_cockpit: bool) {
     });
 
     if let Err(err) = res {
-        emit_hud_state(app, "error", &err, json!([]));
+        emit_hud_state(app, "error", &err, json!([]), None);
     }
 }
 

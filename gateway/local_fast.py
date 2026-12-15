@@ -267,7 +267,8 @@ class LocalFastLLM:
         return True
 
     def _chat(self, system_prompt: str, user_prompt: str, *, max_tokens: int = 48,
-              temperature: float = 0.2, timeout: float = 3.5, require_warm: bool = False) -> str | None:
+              temperature: float = 0.2, timeout: float = 3.5, require_warm: bool = False,
+              json_mode: bool = False) -> str | None:
         if not self.available():
             return None
         started = time.monotonic()
@@ -281,7 +282,7 @@ class LocalFastLLM:
         port = self._ensure_started(wait_seconds=max(4.0, timeout))
         if port is None:
             return None
-        payload = json.dumps({
+        body = {
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt + " /no_think"},
@@ -289,7 +290,10 @@ class LocalFastLLM:
             "max_tokens": max_tokens,
             "temperature": temperature,
             "stream": False,
-        }).encode("utf-8")
+        }
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        payload = json.dumps(body).encode("utf-8")
         data = self._http_post_json(port, payload, timeout=timeout)
         if not isinstance(data, dict):
             return None
@@ -328,19 +332,23 @@ class LocalFastLLM:
             return {"text": reply, "source": "capa1", "latency_ms": round((time.monotonic() - started) * 1000)}
         return {"text": fallback, "source": "deterministic", "latency_ms": round((time.monotonic() - started) * 1000)}
 
-    def quick_reply(self, text: str, *, persona: str = "jarvis", language: str = "es") -> dict | None:
-        """Direct zero-quota answer for quick conversational questions."""
+    def quick_reply(self, text: str, *, persona: str = "jarvis", language: str = "es",
+                    manifest: str | None = None) -> dict | None:
+        """Direct zero-quota answer for quick conversational questions, grounded in live system manifest."""
         if not self.available():
             return None
         lang_rule = "English" if language == "en" else "español de España"
         spaces = {"jarvis": "M.A.T.T.", "roberto": "BuildApp", "trading": "Trading", "rato": "RaS"}
         space = spaces.get(persona, "M.A.T.T.")
+        context_block = f"\nEstado real del sistema M.A.T.T.:\n{manifest[:1400]}\n" if manifest else ""
         system = (
             f"Eres M.A.T.T. (espacio {space}), asistente personal de Tony. Responde en {lang_rule}, "
-            "directo, claro y sin relleno (máximo 3 frases). Si necesitas acceso a archivos o código real del repo, dilo claramente."
+            "directo, claro y sin relleno (máximo 3 frases). Usa únicamente los datos reales del estado del sistema si te preguntan por modelos, cuotas o GPU; "
+            "si necesitas leer código o archivos de un repositorio, dilo claramente sin inventar."
+            + context_block
         )
         started = time.monotonic()
-        reply = self._chat(system, text[:800], max_tokens=140, temperature=0.3, timeout=8.0, require_warm=False)
+        reply = self._chat(system, text[:800], max_tokens=160, temperature=0.25, timeout=8.0, require_warm=False)
         if not reply:
             return None
         return {
@@ -348,6 +356,79 @@ class LocalFastLLM:
             "model": self.model_path.name if self.model_path else "capa1",
             "latency_ms": round((time.monotonic() - started) * 1000),
             "vram_mb": 0,
+        }
+
+    def classify_intent(self, text: str, *, manifest: str, candidates: list[dict] | None = None,
+                        memory_summary: str | None = None) -> dict | None:
+        """Strict-JSON Level-1 intent classification on CPU (0 MiB VRAM, 0 cloud quota)."""
+        if not self.available():
+            return None
+        cand_lines = []
+        for idx, row in enumerate((candidates or [])[:5], 1):
+            cand_lines.append(
+                f"{idx}. {str(row.get('title') or '')[:70]} [{row.get('persona', '')}/{row.get('provider', '')}]"
+            )
+        cands_block = "\nHilos candidatos:\n" + "\n".join(cand_lines) if cand_lines else ""
+        mem_block = f"\nContexto reciente del Visor:\n{memory_summary[:350]}" if memory_summary else ""
+        system = (
+            "Eres el clasificador de intenciones de M.A.T.T. Devuelve SOLO un objeto JSON válido con estas claves exactas:\n"
+            '{"intent":"fast_answer|local_studio|resume_thread|open_or_new|system_action|clarify",'
+            '"space":"jarvis|roberto|trading|rato|local|null",'
+            '"local_mode":"auto|imagen|video|ltx|musica|hyperframes|qwen|codigo|gemma|null",'
+            '"thread_index":0,"confidence":0.0}\n'
+            "Reglas:\n"
+            "- fast_answer: dudas generales, traducciones, definiciones, preguntas cortas que NO requieren leer archivos ni ejecutar código en un repo.\n"
+            "- local_studio: crear imagen, vídeo, música, montaje HyperFrames o pedir explícitamente IA local/privada.\n"
+            "- resume_thread: continuar un hilo candidato concreto (indica thread_index 1..5).\n"
+            "- open_or_new: trabajar en código, tests, bugs, commits o abrir un espacio/repo.\n"
+            "- system_action: cuotas, VRAM, GPU, DeepSeek, estado del sistema o abrir paneles.\n"
+            "- clarify: solo si es imposible decidir.\n"
+            f"Estado:\n{manifest[:1100]}{cands_block}{mem_block}"
+        )
+        raw = self._chat(
+            system,
+            text[:360],
+            max_tokens=96,
+            temperature=0.0,
+            timeout=2.2,
+            require_warm=True,
+            json_mode=True,
+        )
+        if not raw:
+            return None
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start == -1 or end <= start:
+            return None
+        try:
+            parsed = json.loads(raw[start : end + 1])
+        except ValueError:
+            return None
+        if not isinstance(parsed, dict):
+            return None
+        intent = str(parsed.get("intent") or "").strip().lower()
+        if intent not in ("fast_answer", "local_studio", "resume_thread", "open_or_new", "system_action", "clarify"):
+            return None
+        space = parsed.get("space")
+        if space not in ("jarvis", "roberto", "trading", "rato", "local"):
+            space = None
+        local_mode = parsed.get("local_mode")
+        if local_mode not in ("auto", "imagen", "video", "ltx", "musica", "hyperframes", "qwen", "codigo", "gemma"):
+            local_mode = None
+        try:
+            thread_index = int(parsed.get("thread_index") or 0)
+        except (TypeError, ValueError):
+            thread_index = 0
+        try:
+            confidence = max(0.0, min(1.0, float(parsed.get("confidence") or 0.0)))
+        except (TypeError, ValueError):
+            confidence = 0.0
+        return {
+            "intent": intent,
+            "space": space,
+            "local_mode": local_mode,
+            "thread_index": thread_index,
+            "confidence": confidence,
         }
 
     def summarize_for_voice(self, answer: str, *, language: str = "es") -> str | None:

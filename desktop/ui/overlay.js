@@ -182,6 +182,7 @@
   listen("hud-state", ({ payload }) => {
     const st = payload?.state || "idle";
     const cap = payload?.caption || "";
+    const routeLabel = payload?.route_label || "";
     const labels = {
       listening: ["Escuchando", "Escuchando"],
       transcribing: ["Transcribiendo", "Procesando"],
@@ -194,6 +195,11 @@
     $("hudHeadline").textContent = head;
     $("hudPhaseTag").textContent = tag;
     if (cap) $("hudCaption").textContent = cap;
+    const routeEl = $("hudRouteTag");
+    if (routeEl) {
+      routeEl.textContent = routeLabel;
+      routeEl.classList.toggle("hidden", !routeLabel);
+    }
     $("hudMicBtn").classList.toggle("listening", st === "listening");
     renderChoices(payload?.choices || []);
   });

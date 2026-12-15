@@ -233,7 +233,7 @@
     }
   }
 
-  function setVoiceStatus(headline, caption) {
+  function setVoiceStatus(headline, caption, routeLabel) {
     if (headline) {
       $("homeVoiceState").textContent = headline;
       $("overlayVoiceState").textContent = headline;
@@ -241,6 +241,18 @@
     if (caption !== undefined) {
       $("homeVoiceSub").textContent = caption;
       $("overlayVoiceSub").textContent = caption;
+    }
+    if (routeLabel !== undefined) setRoutePill(routeLabel);
+  }
+
+  function setRoutePill(label) {
+    const el = $("visorRoutePill");
+    if (!el) return;
+    const clean = String(label || "").trim();
+    el.textContent = clean;
+    el.classList.toggle("hidden", !clean);
+    if (clean && !state.activeId) {
+      $("composerRoute").textContent = clean;
     }
   }
 
@@ -280,6 +292,7 @@
     $("threadView").classList.add("hidden");
     $("voiceOverlay").classList.add("hidden");
     $("topbarContext").innerHTML = "";
+    setRoutePill("");
     $("composerRoute").textContent = "Enrutado automático por contexto";
     renderThreadList();
   }
@@ -642,6 +655,21 @@
     }
   }
 
+  async function submitToThread(convId, persona, text) {
+    await api("/v1/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: uuidv4(),
+        persona: persona || "jarvis",
+        text,
+        fast: false,
+        conversation: convId,
+      }),
+    });
+    await loadThread(convId, { silent: true });
+  }
+
   /* ---- Sending ---- */
   async function handleSend(text, { fromVoice = false } = {}) {
     const clean = (text || "").trim();
@@ -657,75 +685,99 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: clean, persona, language: "es" }),
         });
-        setVoiceStatus("M.A.T.T.", reply.text);
+        setVoiceStatus("M.A.T.T.", reply.text, "Capa 1 · 0 cuota · 0 VRAM");
         showNotice(`Capa 1 (${reply.latency_ms} ms · 0 VRAM): ${reply.text}`, false, 14000);
         if (!state.muted) speakText(reply.text, persona);
         return;
       }
 
-      if (state.activeId) {
-        const active = state.conversations.find((c) => c.id === state.activeId);
-        if (fromVoice && !state.muted) {
-          const hint = active?.provider === "local" ? "local" : active?.provider === "gemini" ? "antigravity" : "general";
-          scheduleBackchannel({ text: clean, persona: active?.persona || "jarvis", action_hint: hint, delayMs: 0 });
-        }
-        await api("/v1/jobs", {
+      if (fromVoice && !state.muted) {
+        scheduleBackchannel({ text: clean, persona: "jarvis", action_hint: "search", delayMs: 550 });
+      }
+      const reqBody = {
+        text: clean,
+        language: "es",
+        speak: true,
+        createInRepo: state.repositories.length > 0,
+        voiceControls: true,
+      };
+      if (state.activeId) reqBody.focus = state.activeId;
+      const plan = await api("/v1/orchestrate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(reqBody),
+      });
+      cancelPendingBackchannel();
+      if (plan.route_label) setRoutePill(plan.route_label);
+
+      if (plan.action === "fast_answer" || plan.action === "system_action") {
+        const msg = plan.answer || plan.prompt || "Listo, Tony.";
+        setVoiceStatus("M.A.T.T.", msg, plan.route_label);
+        if (state.activeId) showNotice(`${plan.route_label || "M.A.T.T."}: ${msg}`, false, 12000);
+        if (plan.ui_action) openDrawer(plan.ui_action);
+        if (plan.systemAction === "vram_mode" || plan.systemAction === "vram_unload") await syncAll();
+        if (!state.muted) speakText(msg, "jarvis");
+        return;
+      }
+
+      if (plan.action === "local_studio") {
+        const created = await api("/v1/conversations", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             id: uuidv4(),
-            persona: active?.persona || "jarvis",
-            text: clean,
-            fast: false,
-            conversation: state.activeId,
+            persona: "jarvis",
+            provider: "local",
+            model: plan.local_mode || "auto",
+            title: plan.title || clean.slice(0, 80),
           }),
         });
-        await loadThread(state.activeId, { silent: true });
-      } else {
-        // Delay backchannel so fast local /v1/resolve responses never overlap with a second voice.
-        if (fromVoice && !state.muted) {
-          scheduleBackchannel({ text: clean, persona: "jarvis", action_hint: "search", delayMs: 550 });
-        }
-        const plan = await api("/v1/resolve", {
+        await syncAll();
+        await openThread(created.id);
+        await submitToThread(created.id, "jarvis", plan.instruction || clean);
+        if (plan.ui_action) openDrawer(plan.ui_action);
+        if (plan.prompt && !state.muted) speakText(plan.prompt, "jarvis");
+        return;
+      }
+
+      if (plan.action === "new" && plan.persona) {
+        const created = await api("/v1/conversations", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: clean, language: "es", speak: true, createInRepo: state.repositories.length > 0 }),
+          body: JSON.stringify({
+            id: uuidv4(),
+            persona: plan.persona,
+            provider: plan.provider || "openai",
+            title: plan.title || clean.slice(0, 80),
+            ...(plan.repository ? { repository: plan.repository } : {}),
+            ...(plan.model ? { model: plan.model } : {}),
+            ...(plan.effort ? { effort: plan.effort } : {}),
+          }),
         });
-        cancelPendingBackchannel();
-        if (plan.action === "new" && plan.persona) {
-          const created = await api("/v1/conversations", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              id: uuidv4(),
-              persona: plan.persona,
-              provider: plan.provider || "openai",
-              title: plan.title || clean.slice(0, 80),
-              ...(plan.repository ? { repository: plan.repository } : {}),
-            }),
-          });
-          await syncAll();
-          await openThread(created.id);
-          if (plan.instruction && !plan.openOnly) {
-            await handleSend(plan.instruction, { fromVoice });
-          } else if (plan.prompt && !state.muted) {
-            speakText(plan.prompt, plan.persona);
-          }
-        } else if (plan.conversation?.id) {
-          await openThread(plan.conversation.id);
-          if (plan.instruction && plan.action === "resume") {
-            await handleSend(plan.instruction, { fromVoice });
-          } else if (plan.prompt && !state.muted) {
-            speakText(plan.prompt, plan.conversation.persona || "jarvis");
-          }
-        } else {
-          if (Array.isArray(plan.choices) && plan.choices.length) {
-            renderVisorChoices(plan.choices, plan.instruction || null);
-          }
-          if (plan.prompt) {
-            setVoiceStatus("M.A.T.T.", plan.prompt);
-            if (!state.muted) speakText(plan.prompt, "jarvis");
-          }
+        await syncAll();
+        await openThread(created.id);
+        if (plan.instruction && !plan.openOnly) {
+          await submitToThread(created.id, plan.persona, plan.instruction);
+        } else if (plan.prompt && !state.muted) {
+          speakText(plan.prompt, plan.persona);
+        }
+        if (plan.ui_action) openDrawer(plan.ui_action);
+      } else if (plan.conversation?.id) {
+        await openThread(plan.conversation.id);
+        if (plan.ui_action) openDrawer(plan.ui_action);
+        if (plan.instruction && plan.action === "resume") {
+          await submitToThread(plan.conversation.id, plan.conversation.persona || "jarvis", plan.instruction);
+        } else if (plan.prompt && !state.muted) {
+          speakText(plan.prompt, plan.conversation.persona || "jarvis");
+        }
+      } else {
+        if (plan.ui_action) openDrawer(plan.ui_action);
+        if (Array.isArray(plan.choices) && plan.choices.length) {
+          renderVisorChoices(plan.choices, plan.instruction || null);
+        }
+        if (plan.prompt) {
+          setVoiceStatus("M.A.T.T.", plan.prompt, plan.route_label);
+          if (!state.muted) speakText(plan.prompt, "jarvis");
         }
       }
     } catch (err) {

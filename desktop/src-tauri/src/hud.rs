@@ -44,6 +44,38 @@ pub fn configure_hud_window(window: &WebviewWindow) {
     let _ = window.set_skip_taskbar(true);
 }
 
+/// Capture the active Windows foreground window title (<1ms, 100% local, zero screenshots).
+/// Call right before revealing the HUD so M.A.T.T. knows if Tony is in VS Code, Sierra Chart, etc.
+pub fn capture_foreground_window_title() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 256];
+        let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        if len <= 0 {
+            return None;
+        }
+        let title = String::from_utf16_lossy(&buf[..len as usize])
+            .trim()
+            .to_string();
+        if title.is_empty()
+            || title.eq_ignore_ascii_case("M.A.T.T.")
+            || title.eq_ignore_ascii_case("M.A.T.T. Visor")
+        {
+            return None;
+        }
+        return Some(title);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
 /// Place and reveal the floating Visor HUD at the exact center of the monitor where the mouse cursor is.
 pub fn show_center_hud(app: &AppHandle) {
     let Some(win) = app.get_webview_window("hud") else {

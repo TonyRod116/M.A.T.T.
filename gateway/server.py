@@ -27,6 +27,7 @@ from .conversations import PROVIDER_NAMES, local_suggestion, normalize, resolve,
 from .http_api import handler
 from .local_bridge import LocalAIBridge, LocalBridgeError
 from .local_fast import LocalFastLLM
+from .orchestrator import VisorMemory, build_world_manifest, orchestrate as run_orchestrator
 from .push import ApplePush
 from .quotas import (
     ANTIGRAVITY_MODELS,
@@ -129,6 +130,7 @@ class Gateway:
         self.vram = vram or VRAMArbiter()
         self.local_bridge = local_bridge
         self.local_fast = local_fast
+        self.visor_memory = VisorMemory()
         self.worker = ThreadPoolExecutor(max_workers=4)
         self.queue_lock = Lock()
         self.queues = {}
@@ -315,10 +317,15 @@ class Gateway:
         language = "en" if value.get("language") == "en" else "es"
         if self.local_fast is None or not self.local_fast.available():
             raise InvalidRequest("Capa 1 local fast model is unavailable on this computer.")
-        reply = self.local_fast.quick_reply(text, persona=persona, language=language)
+        active_window = value.get("activeWindow") if isinstance(value.get("activeWindow"), str) else None
+        manifest = build_world_manifest(self, active_window=active_window)
+        reply = self.local_fast.quick_reply(text, persona=persona, language=language, manifest=manifest)
         if not reply:
             raise InvalidRequest("Capa 1 local fast model did not return a reply.")
         return reply
+
+    def orchestrate(self, value):
+        return run_orchestrator(self, value)
 
     def git_diff(self, conversation_id):
         row = self.store.conversation(conversation_id)

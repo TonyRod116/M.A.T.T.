@@ -337,6 +337,7 @@ def handler(gateway, token):
                        "/v1/notifications/watch": (200, gateway.watch_notification),
                        "/v1/conversations/seen": (200, gateway.mark_seen),
                        "/v1/resolve": (200, gateway.resolve),
+                       "/v1/orchestrate": (200, gateway.orchestrate),
                        "/v1/fast/backchannel": (200, gateway.fast_backchannel),
                        "/v1/fast/chat": (200, gateway.fast_chat),
                        "/v1/vram/mode": (200, lambda payload: gateway.set_vram_mode(payload.get("mode")))}
